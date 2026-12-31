@@ -37,6 +37,10 @@
 - VEN-C30, VEN-C32: activating a sidebar or inbox row closes a transient popup that
   covers its target, which stops that popup's terminal (`eon-ejb2e`, approved by
   eon-desk 2026-12-25).
+
+- Venus reads recovered workspace state over EONW v54. Stopped panes and
+  popups receive no terminal input. A recovered popup whose configuration
+  entry was removed keeps its saved label.
 - VEN-C31 becomes Partially proved: a budget refusal and its resync in a running
   Eon and three device-loss recovery cases are still open. Behavior is unchanged
   (`eon-so8o.4`).

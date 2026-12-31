@@ -482,16 +482,27 @@ impl WorkspaceModel {
     fn apply_inner(&mut self, response: WorkspaceResponse, now: Option<Instant>) -> (bool, bool) {
         match response {
             WorkspaceResponse::Snapshot(snapshot) => {
-                let registration_notice = |snapshot: &Snapshot| {
+                let recovery_notice = |snapshot: &Snapshot| {
                     snapshot
                         .workspaces
                         .iter()
                         .find(|member| member.id == snapshot.workspace)
                         .and_then(|member| member.registration_error.as_ref())
+                        .or(snapshot.checkpoint_failure.as_ref())
                         .map(|error| bounded(format!("Eon {}: {}", error.code, error.detail)))
+                        .or_else(|| {
+                            snapshot
+                                .recovery
+                                .as_ref()
+                                .filter(|r| {
+                                    r.state
+                                        == eon_workspace_protocol::current::RecoveryState::Degraded
+                                })
+                                .map(|r| bounded(format!("Eon {}: {}", r.code, r.detail)))
+                        })
                 };
-                let previous_registration = self.snapshot.as_ref().and_then(registration_notice);
-                let registration = registration_notice(&snapshot);
+                let previous_registration = self.snapshot.as_ref().and_then(recovery_notice);
+                let registration = recovery_notice(&snapshot);
                 let workspace_changed = self.snapshot.as_ref().is_none_or(|current| {
                     current.workspace != snapshot.workspace
                         || current.active_tab != snapshot.active_tab
@@ -598,7 +609,8 @@ impl WorkspaceModel {
                         .iter()
                         .flat_map(|tab| {
                             tab.panes().filter(move |pane| {
-                                pane.live || tab.selected_pane.as_ref() == Some(&pane.id)
+                                pane.stopped_reason.is_none()
+                                    && (pane.live || tab.selected_pane.as_ref() == Some(&pane.id))
                             })
                         })
                         .map(|pane| pane.endpoint.as_slice())
@@ -732,12 +744,15 @@ impl WorkspaceModel {
     pub fn active_attachment(&self) -> Option<(&[u8], bool)> {
         let snapshot = self.snapshot.as_ref()?;
         if let Some(popup) = active_popup(snapshot) {
-            return Some((&popup.endpoint, true));
+            return popup
+                .stopped_reason
+                .is_none()
+                .then_some((popup.endpoint.as_slice(), true));
         }
         let tab = self.active_tab()?;
         let selected = tab.selected_pane.as_ref()?;
         tab.panes()
-            .find(|pane| pane.id == *selected)
+            .find(|pane| pane.id == *selected && pane.stopped_reason.is_none())
             .map(|pane| (pane.endpoint.as_slice(), pane.live))
     }
 
@@ -819,6 +834,7 @@ impl WorkspaceModel {
                     .panes
                     .iter()
                     .find(|pane| pane.id == column.expanded)
+                    .filter(|pane| pane.stopped_reason.is_none())
                     .map(|pane| (index, pane.endpoint.as_slice(), pane.live))
             })
             .collect()
@@ -1363,6 +1379,8 @@ pub(crate) mod tests {
     #[test]
     fn pane_label_updates_keep_notices_and_attachment_identity() {
         let mut snapshot = Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -1383,6 +1401,7 @@ pub(crate) mod tests {
             }],
             active_tab: "t1".into(),
             tabs: vec![Tab {
+                inert: false,
                 id: "t1".into(),
                 directory: b"/tmp".to_vec(),
                 pending: false,
@@ -1391,6 +1410,7 @@ pub(crate) mod tests {
                 columns: vec![workspace::Column {
                     expanded: "p1".into(),
                     panes: vec![Pane {
+                        stopped_reason: None,
                         id: "p1".into(),
                         label: "p1  shell".into(),
                         pinned_name: None,
@@ -1493,6 +1513,7 @@ pub(crate) mod tests {
     fn unavailable_follows_lost_connections_and_refused_refreshes() {
         let failure = |code: &str| {
             WorkspaceResponse::Failure(Failure {
+                checkpoint: None,
                 code: code.into(),
                 detail: "failed".into(),
             })
@@ -1522,6 +1543,7 @@ pub(crate) mod tests {
         model.apply(WorkspaceResponse::Snapshot(snapshot.clone()));
         assert!(!model.unavailable());
         snapshot.workspaces[0].registration_error = Some(Failure {
+            checkpoint: None,
             code: "registry-busy".into(),
             detail: "registry held".into(),
         });
@@ -1586,11 +1608,17 @@ pub(crate) mod tests {
     /// A workspace of two tabs whose snapshot carries both quotas.
     pub(crate) fn reg_error(detail: &str) -> Option<Failure> {
         let (code, detail) = ("reg".into(), detail.into());
-        Some(Failure { code, detail })
+        Some(Failure {
+            checkpoint: None,
+            code,
+            detail,
+        })
     }
 
     pub(crate) fn quota_snapshot() -> Snapshot {
         Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -1612,6 +1640,7 @@ pub(crate) mod tests {
             active_tab: "t1".into(),
             tabs: vec![
                 Tab {
+                    inert: false,
                     pending: false,
                     selected_popup: None,
                     popups: Vec::new(),
@@ -1620,6 +1649,7 @@ pub(crate) mod tests {
                     selected_pane: Some("pane-1".into()),
                     columns: vec![eon_workspace_protocol::current::Column {
                         panes: vec![Pane {
+                            stopped_reason: None,
                             label: "pane-1".into(),
                             pinned_name: None,
                             tag: None,
@@ -1634,6 +1664,7 @@ pub(crate) mod tests {
                     attention_rollup: None,
                 },
                 Tab {
+                    inert: false,
                     pending: false,
                     selected_popup: None,
                     popups: Vec::new(),
@@ -1642,6 +1673,7 @@ pub(crate) mod tests {
                     selected_pane: Some("pane-2".into()),
                     columns: vec![eon_workspace_protocol::current::Column {
                         panes: vec![Pane {
+                            stopped_reason: None,
                             label: "pane-2".into(),
                             pinned_name: None,
                             tag: None,
@@ -1741,6 +1773,7 @@ pub(crate) mod tests {
         changed.active_tab = "t2".into();
         let empty_queue = || {
             WorkspaceResponse::Failure(Failure {
+                checkpoint: None,
                 code: "no-attention".into(),
                 detail: "No agent needs attention".into(),
             })
@@ -1847,6 +1880,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             model.apply(WorkspaceResponse::Failure(Failure {
+                checkpoint: None,
                 code: "edge".into(),
                 detail: "there is no pane above the selected pane".into(),
             })),
@@ -2054,6 +2088,7 @@ pub(crate) mod tests {
         )));
         let empty = || {
             WorkspaceResponse::Failure(Failure {
+                checkpoint: None,
                 code: "no-attention".into(),
                 detail: "No agent needs attention".into(),
             })
@@ -2156,6 +2191,7 @@ pub(crate) mod tests {
             (true, false)
         );
         model.apply(WorkspaceResponse::Failure(Failure {
+            checkpoint: None,
             code: "edge".into(),
             detail: "there is no pane above the selected pane".into(),
         }));
@@ -2205,6 +2241,7 @@ pub(crate) mod tests {
     #[test]
     fn independent_pending_pair_tabs_attach_only_the_active_endpoint() {
         let pending = |number: usize| Tab {
+            inert: false,
             id: format!("t{number}"),
             directory: b"/tmp".to_vec(),
             pending: true,
@@ -2212,6 +2249,10 @@ pub(crate) mod tests {
             selected_popup: Some(format!("u{number}")),
             columns: Vec::new(),
             popups: vec![Popup {
+                stopped_reason: None,
+                catalog_missing: false,
+                launch_directory: None,
+                saved_label: None,
                 id: format!("u{number}"),
                 entry: "files".into(),
                 session: format!("terminal-{number}"),
@@ -2221,6 +2262,8 @@ pub(crate) mod tests {
             attention_rollup: None,
         };
         let mut snapshot = Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -2303,6 +2346,7 @@ pub(crate) mod tests {
     #[test]
     fn other_columns_attach_their_expanded_panes_until_a_popup_covers_the_tab() {
         let pane = |id: &str, live| Pane {
+            stopped_reason: None,
             label: id.into(),
             pinned_name: None,
             tag: None,
@@ -2317,6 +2361,8 @@ pub(crate) mod tests {
             expanded: expanded.into(),
         };
         let mut snapshot = Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -2342,6 +2388,7 @@ pub(crate) mod tests {
             },
             entries: Vec::new(),
             tabs: vec![Tab {
+                inert: false,
                 id: "t1".into(),
                 directory: b"/tmp".to_vec(),
                 pending: false,
@@ -2381,6 +2428,10 @@ pub(crate) mod tests {
         );
 
         snapshot.tabs[0].popups = vec![Popup {
+            stopped_reason: None,
+            catalog_missing: false,
+            launch_directory: None,
+            saved_label: None,
             id: "u1".into(),
             entry: "files".into(),
             session: "popup".into(),

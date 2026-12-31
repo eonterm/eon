@@ -495,6 +495,7 @@ fn peer_closed(stream: &mut UnixStream) -> bool {
 
 fn failure(code: &str, detail: String) -> Failure {
     Failure {
+        checkpoint: None,
         code: code.into(),
         detail,
     }
@@ -530,6 +531,8 @@ fn filter_spec(filter: &eonw::Filter) -> FilterSpec {
                 EventKind::Attention => Kind::Attention,
                 EventKind::Queue => Kind::Queue,
                 EventKind::Busy => Kind::Busy,
+                EventKind::Recovery => Kind::Recovery,
+                EventKind::Checkpoint => Kind::Checkpoint,
             })
             .collect(),
         states: filter.states.clone(),
@@ -548,6 +551,8 @@ fn window_snapshot(state: &SnapshotState) -> (WindowSnapshot, Vec<Tabs>) {
         })
         .collect();
     let snapshot = WindowSnapshot {
+        recovery: state.recovery.clone(),
+        checkpoint_failure: state.checkpoint_failure.clone(),
         created_build: state.created_build.clone(),
         active_build: state.active_build.clone(),
         workspaces: state.workspaces.iter().map(workspace_entry).collect(),
@@ -656,6 +661,8 @@ fn event_message(seq: u64, event: &Event) -> SubscriptionMessage {
             closed: *closed,
         },
         Event::Queue { queue, .. } => Change::Queue(queue.iter().map(queue_item).collect()),
+        Event::RecoveryDegraded(r) => Change::RecoveryDegraded(r.clone()),
+        Event::CheckpointFailed(f) => Change::CheckpointFailed(f.clone()),
         Event::Busy { target, busy, name } => Change::Busy {
             target: target.clone(),
             busy: *busy,

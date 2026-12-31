@@ -96,6 +96,7 @@ fn blink_test_workspace(metrics: CellMetrics) -> WorkspaceScene {
         .map(|index| Column {
             expanded: format!("p{index}"),
             panes: vec![Pane {
+                stopped_reason: None,
                 id: format!("p{index}"),
                 label: format!("p{index}"),
                 session: format!("s{index}"),

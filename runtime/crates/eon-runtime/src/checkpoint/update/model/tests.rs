@@ -306,8 +306,15 @@ fn creates_the_same_ids(source: &Source, original: &mut WorkspaceSet, restored: 
         let (result, operations) = recorded(restored, request, action.clone());
         assert_eq!(result, Ok(()), "{request}");
         assert_eq!(
-            recorded(original, request, action).1,
-            operations,
+            recorded(original, request, action)
+                .1
+                .into_iter()
+                .map(crate::workspace::tests::launch_effect)
+                .collect::<Vec<_>>(),
+            operations
+                .into_iter()
+                .map(crate::workspace::tests::launch_effect)
+                .collect::<Vec<_>>(),
             "{request}"
         );
     }

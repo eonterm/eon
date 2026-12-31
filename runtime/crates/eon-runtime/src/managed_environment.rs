@@ -1581,6 +1581,7 @@ pub(crate) fn prepare_edit(
 ) -> Result<super::editor::EditCommand, eon_workspace_protocol::current::Failure> {
     use super::editor::{self, EditCommand, ListenerKind};
     let command_error = |detail| eon_workspace_protocol::current::Failure {
+        checkpoint: None,
         code: "edit-command".into(),
         detail,
     };

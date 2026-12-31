@@ -770,7 +770,8 @@ fn resume(inputs: &Inputs, arguments: &[OsString]) -> io::Result<i32> {
     let boot = platform::boot_time()?;
     let scope = Scope {
         header: Header {
-            namespace: root
+            namespace: std::path::absolute(&root)
+                .map_err(|e| invalid(e.to_string()))?
                 .to_str()
                 .ok_or_else(|| invalid("invalid checkpoint namespace"))?
                 .into(),
@@ -924,9 +925,10 @@ fn resume(inputs: &Inputs, arguments: &[OsString]) -> io::Result<i32> {
             return Err(error);
         }
     };
-    let _cleanup = GenerationCleanup {
+    let cleanup = GenerationCleanup {
         runtime: &runtime,
         log: &log,
+        keep_metadata: std::cell::Cell::new(false),
         file: Some(crate::conversation::record(&base, &runtime)),
     };
     control.0.enable_cleanup();
@@ -961,6 +963,7 @@ fn resume(inputs: &Inputs, arguments: &[OsString]) -> io::Result<i32> {
         &settings.config,
         &lifecycle,
         &base,
+        &cleanup,
         &runtime,
         generation,
         LaunchMode::Workspace,

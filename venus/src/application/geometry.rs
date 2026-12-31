@@ -216,6 +216,8 @@ mod tests {
 
     fn startup_snapshot() -> Snapshot {
         Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -241,6 +243,7 @@ mod tests {
             },
             entries: Vec::new(),
             tabs: vec![Tab {
+                inert: false,
                 pending: false,
                 selected_popup: None,
                 popups: Vec::new(),
@@ -250,6 +253,7 @@ mod tests {
                 columns: vec![eon_workspace_protocol::current::Column {
                     panes: (1..=3)
                         .map(|i| Pane {
+                            stopped_reason: None,
                             label: format!("p{i}"),
                             pinned_name: None,
                             tag: None,
@@ -410,6 +414,7 @@ mod tests {
             .columns
             .push(eon_workspace_protocol::current::Column {
                 panes: vec![Pane {
+                    stopped_reason: None,
                     label: "p4".into(),
                     pinned_name: None,
                     tag: None,

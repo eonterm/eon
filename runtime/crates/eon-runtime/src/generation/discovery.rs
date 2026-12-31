@@ -648,7 +648,7 @@ fn validates_caller(
     match send_action_from_until(socket, Some(caller.into()), action, deadline)? {
         ControlResponse::Workspace(Response::Snapshot(_)) => Ok(true),
         ControlResponse::Workspace(Response::Failure(e)) if e.code == "unknown-caller" => Ok(false),
-        ControlResponse::Workspace(Response::Failure(Failure { code, detail })) => {
+        ControlResponse::Workspace(Response::Failure(Failure { code, detail, .. })) => {
             let detail = format!("supervisor rejected caller inspection: {code}: {detail}");
             Err(EndpointFailure::inspection_refusal(&code, true, detail))
         }

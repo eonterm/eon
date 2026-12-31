@@ -1169,7 +1169,7 @@ impl PendingClose {
         match event {
             WorkspaceEvent::Response(eon_workspace_protocol::current::Response::Confirm(scope)) => {
                 pending.answer = (scope.pane.as_ref() == Some(&pending.pane)
-                    && !scope.terminals.is_empty())
+                    && (!scope.terminals.is_empty() || !scope.stopped.is_empty()))
                 .then(|| scope.clone());
             }
             WorkspaceEvent::Answered { ticket, .. } if *ticket == pending.ticket => {
@@ -4952,7 +4952,7 @@ impl Application {
                 if let Some(scope) = answer
                     && let Some(snapshot) = self.workspace_model.snapshot()
                     && scope.generation == snapshot.generation
-                    && scope.terminals.first().is_some_and(|t| t.target.tab == tab)
+                    && scope.tab.as_deref() == Some(tab.as_str())
                 {
                     let mut prompt = ClosePrompt::new(PromptTarget::CloseTab { tab, action });
                     prompt.late = Some(scope);
@@ -5321,6 +5321,7 @@ impl Application {
 
     fn close_grant(s: &Snapshot, tab: String, end: CloseEnd) -> CloseConsent {
         CloseConsent {
+            stopped: vec![],
             generation: s.generation.clone(),
             workspace: s.workspace.clone(),
             tab: Some(tab),
@@ -7542,7 +7543,7 @@ impl Application {
         let socket = self.terminal.orbit_socket.as_deref();
         let generation = socket
             .and_then(|socket| socket.parent()?.file_name()?.to_str())
-            .filter(|name| eon_workspace_protocol::current::valid_generation(name))
+            .filter(|name| eon_workspace_protocol::ids::valid_generation(name))
             .map_or_else(String::new, |generation| format!(" {generation}"));
         format!("Close this window, then run `eonbase attach{generation}`.")
     }

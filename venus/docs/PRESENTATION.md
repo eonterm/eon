@@ -465,6 +465,12 @@ frames off, Stack and Agents labels remain plain; popup and dialog frames follow
 the selected position. The setting applies when a window opens, reopens or
 reloads with `eon window reload ID`.
 
+A tab is labelled Saved when it has no panes, live popups, or pending directory
+selection. A tab containing only stopped panes keeps its usual label. A stopped
+terminal heading shows whether the run ended or its Start was unconfirmed. A
+surviving popup whose catalog entry disappeared keeps its saved title with a
+missing catalog label. The accessibility tree exposes the same recovery states.
+
 Popup and Agents headings have one Hide button (`–`) at the right, with the
 name to its left. In the notch position, the button sits in a second notch
 mirroring the title's. The popup's

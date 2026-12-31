@@ -71,6 +71,13 @@ impl Target {
             .iter()
             .find(|item| item.id == entry)
             .map(|item| item.label.as_str())
+            .or_else(|| {
+                workspace.tabs[self.tab]
+                    .popups
+                    .iter()
+                    .find(|popup| popup.id == self.id)
+                    .and_then(|popup| popup.saved_label.as_deref())
+            })
     }
 
     /// The notice uses explicit names, without the terminal-derived pane label.
@@ -124,13 +131,28 @@ pub(super) fn targets(workspaces: &[Snapshot]) -> (Vec<Target>, Option<String>) 
             let panes = tab.panes().map(|pane| {
                 let focused =
                     tab.selected_popup.is_none() && tab.selected_pane.as_ref() == Some(&pane.id);
-                (&pane.id, &pane.session, None, focused)
+                (
+                    &pane.id,
+                    &pane.session,
+                    None,
+                    focused,
+                    pane.stopped_reason.is_none(),
+                )
             });
             let popups = tab.popups.iter().map(|popup| {
                 let focused = tab.selected_popup.as_ref() == Some(&popup.id);
-                (&popup.id, &popup.session, Some(&popup.entry), focused)
+                (
+                    &popup.id,
+                    &popup.session,
+                    Some(&popup.entry),
+                    focused,
+                    popup.stopped_reason.is_none(),
+                )
             });
-            for (position, (id, session, entry, focused)) in panes.chain(popups).enumerate() {
+            for (position, (id, session, entry, focused, live)) in panes.chain(popups).enumerate() {
+                if !live {
+                    continue;
+                }
                 if active && focused {
                     focus = Some(session.clone());
                 }
@@ -1505,6 +1527,7 @@ mod tests {
         shown: Option<&str>,
     ) -> Tab {
         Tab {
+            inert: false,
             id: id.into(),
             directory: b"/".to_vec(),
             pending: false,
@@ -1514,6 +1537,7 @@ mod tests {
                 panes: panes
                     .iter()
                     .map(|session| Pane {
+                        stopped_reason: None,
                         label: format!("pane-{session}"),
                         pinned_name: None,
                         tag: None,
@@ -1529,6 +1553,10 @@ mod tests {
             popups: popups
                 .iter()
                 .map(|(entry, session)| Popup {
+                    stopped_reason: None,
+                    catalog_missing: false,
+                    launch_directory: None,
+                    saved_label: None,
                     id: format!("popup-{session}"),
                     entry: (*entry).into(),
                     session: (*session).into(),
@@ -1542,6 +1570,8 @@ mod tests {
 
     pub(super) fn snapshot(active: &str, tabs: Vec<Tab>) -> Snapshot {
         Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             input_lock: crate::fixtures::input_lock(),
             input_locked: false,

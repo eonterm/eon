@@ -64,12 +64,17 @@ wire_tags!(AttentionKind: Permission = 1, Question = 2, Auth = 3);
 wire_tags!(AttentionState: NeedsInput = 1, Error = 2, Finished = 3, Working = 4,
     Idle = 5, Unavailable = 6, Background = 7);
 
-pub const VERSION: u16 = 53;
+pub const VERSION: u16 = 54;
 pub const HEADER_BYTES: usize = 12;
 const MAGIC: &[u8; 4] = b"EONW";
 const MAX_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ID_BYTES: usize = 128;
 const MAX_ENDPOINT_BYTES: usize = 4096;
+// A recovered popup's endpoint is a local Unix socket (108 bytes including
+// the terminator on Linux, 104 on macOS). Charge the whole path budget to its
+// saved launch directory without doubling the per-popup frame allocation.
+const MAX_RECOVERED_SOCKET_BYTES: usize = 108;
+const MAX_RECOVERY_TERMINAL_BYTES: usize = "terminal-".len() + 20; // decimal u64
 const MAX_VERSION_BYTES: usize = 128;
 const MAX_COMPONENT_REPORT_BYTES: usize = 32 * 1024;
 pub const MAX_DETAIL_BYTES: usize = 1024;
@@ -569,8 +574,42 @@ pub enum Sidebar {
     Off,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoppedReason {
+    Ended,
+    StartUnconfirmed,
+}
+
+impl StoppedReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ended => "ended",
+            Self::StartUnconfirmed => "start-unconfirmed",
+        }
+    }
+}
+
+wire_tags!(StoppedReason: Ended = 0, StartUnconfirmed = 1);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryState {
+    Restored,
+    Degraded,
+}
+
+wire_tags!(RecoveryState: Restored = 0, Degraded = 1);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recovery {
+    pub state: RecoveryState,
+    pub code: String,
+    pub detail: String,
+    pub preserved_path: Option<Vec<u8>>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pane {
+    pub stopped_reason: Option<StoppedReason>,
     pub id: String,
     pub label: String,
     pub pinned_name: Option<String>,
@@ -650,11 +689,26 @@ pub struct PopupEntry {
 /// One live instance. A replacement receives a fresh id and endpoint.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Popup {
+    pub stopped_reason: Option<StoppedReason>,
+    pub catalog_missing: bool,
+    pub saved_label: Option<String>,
+    pub launch_directory: Option<Vec<u8>>,
     pub id: String,
     pub entry: String,
     pub session: String,
     pub endpoint: Vec<u8>,
     pub attention: Option<Attention>,
+}
+
+impl Popup {
+    pub fn display_label<'a>(&'a self, entries: &'a [PopupEntry]) -> &'a str {
+        entries
+            .iter()
+            .find(|entry| entry.id == self.entry)
+            .map(|entry| entry.label.as_str())
+            .or(self.saved_label.as_deref())
+            .unwrap_or(&self.entry)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -665,6 +719,7 @@ pub struct PopupGeometry {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tab {
+    pub inert: bool,
     pub id: String,
     pub directory: Vec<u8>,
     pub pending: bool,
@@ -836,6 +891,8 @@ pub struct BusyTerminals {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
+    pub recovery: Option<Recovery>,
+    pub checkpoint_failure: Option<Failure>,
     pub focus: Option<Focus>,
     /// Window-wide fixed shortcuts released to ordinary terminal input.
     pub released_shortcuts: ReleasedShortcuts,
@@ -903,6 +960,7 @@ pub enum CloseEnd {
 /// The exact runs a client consents to stop, in one generation (EON-C8).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CloseConsent {
+    pub stopped: Vec<String>,
     pub workspace: String,
     pub tab: Option<String>,
     pub check_busy: bool,
@@ -929,6 +987,9 @@ pub struct UntrackedRun {
 /// What a column close would stop, in window order (EON-C8).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CloseScope {
+    pub workspace: String,
+    pub tab: Option<String>,
+    pub stopped: Vec<String>,
     pub generation: String,
     pub pane: Option<String>,
     pub conditional: bool,
@@ -941,10 +1002,10 @@ pub struct CloseScope {
 
 impl CloseScope {
     pub fn consent(&self) -> Option<CloseConsent> {
-        let place = &self.terminals.first()?.target;
         Some(CloseConsent {
-            workspace: place.workspace.clone(),
-            tab: Some(place.tab.clone()),
+            workspace: self.workspace.clone(),
+            tab: self.tab.clone(),
+            stopped: self.stopped.clone(),
             check_busy: false,
             override_ids: self.required_ids.clone(),
             generation: self.generation.clone(),
@@ -1053,8 +1114,33 @@ pub struct Sent {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
+    pub checkpoint: Option<Box<CheckpointEffect>>,
     pub code: String,
     pub detail: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Durability {
+    Failed,
+    Uncertain,
+}
+impl Durability {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Failed => "failed",
+            Self::Uncertain => "uncertain",
+        }
+    }
+}
+
+wire_tags!(Durability: Failed = 0, Uncertain = 1);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckpointEffect {
+    pub durability: Durability,
+    pub started: Vec<String>,
+    pub stopped: Vec<String>,
+    pub registrations: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1387,6 +1473,7 @@ fn encode_consent(out: &mut Encoder, consent: &CloseConsent) {
     out.optional_string(consent.tab.as_deref());
     out.boolean(consent.check_busy);
     out.strings(&consent.override_ids);
+    out.strings(&consent.stopped);
 }
 
 fn decode_consent(input: &mut Decoder<'_>) -> Result<CloseConsent> {
@@ -1401,6 +1488,9 @@ fn decode_consent(input: &mut Decoder<'_>) -> Result<CloseConsent> {
         check_busy: input.boolean("check busy")?,
         override_ids: input.items("overrides", MAX_SESSIONS, |d| {
             d.string("override", MAX_ID_BYTES)
+        })?,
+        stopped: input.items("stopped slots", MAX_SESSIONS, |d| {
+            d.string("terminal id", MAX_ID_BYTES)
         })?,
     })
 }
@@ -2098,6 +2188,8 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>> {
                 encode_caller(encoder, focus.target.as_ref());
             });
             encode_window_keys(&mut payload, snapshot);
+            encode_recovery(&mut payload, snapshot.recovery.as_ref());
+            payload.optional(snapshot.checkpoint_failure.as_ref(), write_failure);
             if let Response::Edited { target, .. } = response {
                 validate_edit(snapshot, target)?;
                 encode_target_id(&mut payload, target);
@@ -2130,6 +2222,9 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>> {
             }
             payload.boolean(scope.conditional);
             payload.strings(&scope.required_ids);
+            payload.string(&scope.workspace);
+            payload.optional_string(scope.tab.as_deref());
+            payload.strings(&scope.stopped);
             CONFIRM
         }
         Response::Ended(ended) => {
@@ -2232,7 +2327,9 @@ fn validate_close_consent(consent: &CloseConsent, action: &Action) -> Result<()>
             action,
             Action::Workspace(WorkspaceAction::CloseWorkspace { .. })
         )
-        || (column && (consent.runs.is_empty() || consent.end == CloseEnd::Target))
+        || (column
+            && ((consent.runs.is_empty() && consent.stopped.is_empty())
+                || consent.end == CloseEnd::Target))
         || (!column && consent.end == CloseEnd::Column)
     {
         return Err(Error::InvalidValue {
@@ -2240,17 +2337,36 @@ fn validate_close_consent(consent: &CloseConsent, action: &Action) -> Result<()>
         });
     }
     validate_protection(&consent.override_ids)?;
+    validate_stopped_slots(&consent.stopped)?;
     validate_close_runs(consent.runs.iter().map(String::as_str))
 }
 
+fn validate_stopped_slots(slots: &[String]) -> Result<()> {
+    validate_sessions(slots)?;
+    if slots.iter().any(|id| !recovery_terminal_id(id)) {
+        return Err(Error::InvalidValue {
+            field: "stopped slots",
+        });
+    }
+    Ok(())
+}
+
 fn validate_close_scope(scope: &CloseScope) -> Result<()> {
+    typed_id("close workspace", &scope.workspace, "s")?;
+    if let Some(tab) = &scope.tab {
+        typed_id("close tab", tab, "t")?;
+    }
+    validate_stopped_slots(&scope.stopped)?;
     generation_identity("generation", &scope.generation)?;
     if let Some(id) = &scope.pane {
         typed_id("pane id", id, "p")?;
     }
     validate_protection(&scope.required_ids)?;
     validate_workspace_name(&scope.session)?;
-    if (scope.end == CloseEnd::Column && (scope.pane.is_none() || scope.terminals.is_empty()))
+    if (scope.end == CloseEnd::Column
+        && (scope.pane.is_none()
+            || scope.tab.is_none()
+            || (scope.terminals.is_empty() && scope.stopped.is_empty())))
         || (scope.terminals.is_empty() && !scope.untracked.is_empty())
         || scope.terminals.len() > MAX_SESSIONS
         || (scope.end != CloseEnd::Window && !scope.untracked.is_empty())
@@ -2260,6 +2376,17 @@ fn validate_close_scope(scope: &CloseScope) -> Result<()> {
         });
     }
     for terminal in &scope.terminals {
+        if terminal.target.workspace != scope.workspace
+            || scope
+                .tab
+                .as_ref()
+                .is_some_and(|tab| *tab != terminal.target.tab)
+            || scope.stopped.contains(&terminal.target.terminal)
+        {
+            return Err(Error::InvalidValue {
+                field: "close target place",
+            });
+        }
         validate_busy_terminal(&terminal.target, &terminal.name)?;
     }
     for run in &scope.untracked {
@@ -2431,6 +2558,11 @@ pub fn decode_response(bytes: &[u8]) -> Result<Response> {
             required_ids: decoder.items("required ids", MAX_SESSIONS, |d| {
                 d.string("protected target", MAX_ID_BYTES)
             })?,
+            workspace: decoder.string("close workspace", MAX_ID_BYTES)?,
+            tab: decoder.optional_id("close tab")?,
+            stopped: decoder.items("stopped slots", MAX_SESSIONS, |d| {
+                d.string("terminal id", MAX_ID_BYTES)
+            })?,
             generation,
             pane,
             end,
@@ -2578,6 +2710,8 @@ pub fn decode_response(bytes: &[u8]) -> Result<Response> {
     let input_locked = decoder.boolean("input locked")?;
     let input_lock = decode_shortcut(&mut decoder)?;
     let mut snapshot = Snapshot {
+        recovery: decode_recovery(&mut decoder)?,
+        checkpoint_failure: decoder.optional("checkpoint failure", decode_failure)?,
         focus,
         released_shortcuts,
         input_locked,
@@ -2672,11 +2806,10 @@ fn encode_workspace_set(encoder: &mut Encoder, snapshot: &Snapshot) {
 fn encode_workspace_info(encoder: &mut Encoder, workspace: &WorkspaceInfo) {
     encoder.string(&workspace.id);
     encoder.optional_string(workspace.persistent_id.as_deref());
-    encoder.boolean(workspace.registration_error.is_some());
-    if let Some(error) = &workspace.registration_error {
-        encoder.string(&error.code);
-        encoder.string(&error.detail);
-    }
+    encoder.optional(workspace.registration_error.as_ref(), |encoder, failure| {
+        encoder.string(&failure.code);
+        encoder.string(&failure.detail);
+    });
     encoder.optional_string(workspace.name.as_deref());
     encoder.count(workspace.tab_count);
     encode_state(encoder, workspace.attention);
@@ -2687,7 +2820,13 @@ fn decode_workspace_info(decoder: &mut Decoder<'_>) -> Result<WorkspaceInfo> {
     Ok(WorkspaceInfo {
         id: decoder.string("workspace id", MAX_ID_BYTES)?,
         persistent_id: decoder.optional_id("persistent id")?,
-        registration_error: decoder.optional("registration error", decode_failure)?,
+        registration_error: decoder.optional("registration error", |decoder| {
+            Ok(Failure {
+                code: decoder.string("failure code", MAX_ID_BYTES)?,
+                detail: decoder.string("failure detail", MAX_DETAIL_BYTES)?,
+                checkpoint: None,
+            })
+        })?,
         name: decoder.optional_string("workspace name", MAX_WORKSPACE_NAME_BYTES)?,
         tab_count: decoder.count("workspace tabs", MAX_TABS)?,
         attention: decode_state(decoder, "workspace attention")?,
@@ -2716,6 +2855,7 @@ fn encode_wire_tab(encoder: &mut Encoder, tab: &Tab) {
     encoder.string(&tab.id);
     encoder.raw(&tab.directory);
     encoder.boolean(tab.pending);
+    encoder.boolean(tab.inert);
     encoder.optional_string(tab.selected_pane.as_deref());
     encoder.optional_string(tab.selected_popup.as_deref());
     encoder.count(tab.panes().count());
@@ -2736,6 +2876,9 @@ fn encode_pane(encoder: &mut Encoder, pane: &Pane) {
     encoder.optional_string(pane.tag.as_deref());
     encoder.boolean(false); // Reserved for close protection.
     encode_attention(encoder, pane.attention.as_ref());
+    encoder.optional(pane.stopped_reason, |encoder, reason| {
+        encoder.byte(reason.wire_tag())
+    });
 }
 
 fn encode_popup(encoder: &mut Encoder, popup: &Popup) {
@@ -2745,6 +2888,12 @@ fn encode_popup(encoder: &mut Encoder, popup: &Popup) {
     encoder.raw(&popup.endpoint);
     encoder.boolean(false); // Reserved for close protection.
     encode_attention(encoder, popup.attention.as_ref());
+    encoder.optional(popup.stopped_reason, |encoder, reason| {
+        encoder.byte(reason.wire_tag())
+    });
+    encoder.boolean(popup.catalog_missing);
+    encoder.optional_string(popup.saved_label.as_deref());
+    encoder.optional(popup.launch_directory.as_deref(), |e, dir| e.raw(dir));
 }
 
 /// A tab's column layout: the column count, then each column's pane count
@@ -2842,6 +2991,7 @@ fn decode_wire_tab(decoder: &mut Decoder<'_>, sessions: &mut usize) -> Result<Wi
     let id = decoder.string("tab id", MAX_ID_BYTES)?;
     let directory = decoder.raw("directory", MAX_DIRECTORY_BYTES)?.to_vec();
     let pending = decoder.boolean("pending tab")?;
+    let inert = decoder.boolean("inert tab")?;
     let selected_pane = decoder.optional_id("selected pane")?;
     let selected_popup = decoder.optional_id("selected popup")?;
     let count = decoder.count("sessions", MAX_SESSIONS - *sessions)?;
@@ -2861,6 +3011,7 @@ fn decode_wire_tab(decoder: &mut Decoder<'_>, sessions: &mut usize) -> Result<Wi
             id,
             directory,
             pending,
+            inert,
             selected_pane,
             selected_popup,
             columns: Vec::new(),
@@ -2888,6 +3039,9 @@ fn decode_pane(decoder: &mut Decoder<'_>) -> Result<Pane> {
         pinned_name: decoder.optional_string("pane name", MAX_PANE_NAME_BYTES)?,
         tag: decoder.optional_string("pane tag", MAX_PANE_NAME_BYTES)?,
         attention: decode_unprotected(decoder)?,
+        stopped_reason: decoder.optional("stopped reason", |decoder| {
+            StoppedReason::from_wire_tag(decoder.byte()?, "stopped reason")
+        })?,
     })
 }
 
@@ -2898,7 +3052,62 @@ fn decode_popup(decoder: &mut Decoder<'_>) -> Result<Popup> {
         session: decoder.string("session id", MAX_ID_BYTES)?,
         endpoint: decoder.raw("endpoint", MAX_ENDPOINT_BYTES)?.to_vec(),
         attention: decode_unprotected(decoder)?,
+        stopped_reason: decoder.optional("stopped reason", |decoder| {
+            StoppedReason::from_wire_tag(decoder.byte()?, "stopped reason")
+        })?,
+        catalog_missing: decoder.boolean("catalog missing")?,
+        saved_label: decoder.optional_string("saved popup label", MAX_LABEL_BYTES)?,
+        launch_directory: decoder.optional("popup directory", |d| {
+            Ok(d.raw("popup directory", MAX_DIRECTORY_BYTES)?.to_vec())
+        })?,
     })
+}
+
+fn validate_recovery(recovery: &Recovery) -> Result<()> {
+    nonempty("recovery code", &recovery.code, MAX_ID_BYTES)?;
+    if recovery.detail.len() > MAX_DETAIL_BYTES {
+        return Err(Error::FieldTooLong {
+            field: "recovery detail",
+            length: recovery.detail.len(),
+        });
+    }
+    if let Some(path) = &recovery.preserved_path {
+        validate_absolute_path("preserved path", path)?;
+    }
+    Ok(())
+}
+
+fn encode_recovery(encoder: &mut Encoder, recovery: Option<&Recovery>) {
+    encoder.optional(recovery, |encoder, recovery| {
+        encoder.byte(recovery.state.wire_tag());
+        write_recovery_detail(encoder, recovery);
+    });
+}
+
+fn write_recovery_detail(encoder: &mut Encoder, recovery: &Recovery) {
+    encoder.string(&recovery.code);
+    encoder.string(&recovery.detail);
+    encoder.optional(recovery.preserved_path.as_deref(), |e, path| e.raw(path));
+}
+
+fn decode_recovery(decoder: &mut Decoder<'_>) -> Result<Option<Recovery>> {
+    decoder.optional("recovery", |decoder| {
+        let state = RecoveryState::from_wire_tag(decoder.byte()?, "recovery state")?;
+        read_recovery_detail(decoder, state)
+    })
+}
+
+fn read_recovery_detail(decoder: &mut Decoder<'_>, state: RecoveryState) -> Result<Recovery> {
+    let recovery = Recovery {
+        state,
+        code: decoder.string("recovery code", MAX_ID_BYTES)?,
+        detail: decoder.string("recovery detail", MAX_DETAIL_BYTES)?,
+        preserved_path: decoder.optional("preserved path", |decoder| {
+            Ok(decoder.raw("preserved path", MAX_DIRECTORY_BYTES)?.to_vec())
+        })?,
+    };
+    validate_recovery(&recovery)?;
+    Ok(recovery)
 }
 
 fn encode_window_keys(encoder: &mut Encoder, snapshot: &Snapshot) {
@@ -3027,6 +3236,23 @@ fn validate_workspace<'a>(
         }
     }
     validate_tabs(tabs.clone(), Some(&entries))?;
+    if snapshot.recovery.is_some() || snapshot.checkpoint_failure.is_some() {
+        for view in tabs.clone() {
+            if view
+                .panes()
+                .any(|pane| !recovery_terminal_id(&pane.session))
+                || view
+                    .tab
+                    .popups
+                    .iter()
+                    .any(|popup| !recovery_terminal_id(&popup.session))
+            {
+                return Err(Error::InvalidSnapshot {
+                    field: "checkpoint terminal",
+                });
+            }
+        }
+    }
     if !tabs.clone().any(|view| view.tab.id == snapshot.active_tab) {
         return Err(Error::InvalidSnapshot {
             field: "active tab",
@@ -3138,6 +3364,11 @@ fn validate_workspace_info(workspace: &WorkspaceInfo) -> Result<()> {
         persistent_identity(id)?;
     }
     if let Some(error) = &workspace.registration_error {
+        if error.checkpoint.is_some() {
+            return Err(Error::InvalidSnapshot {
+                field: "registration error",
+            });
+        }
         identity("failure code", &error.code)?;
         nonempty("failure detail", &error.detail, MAX_DETAIL_BYTES)?;
     }
@@ -3170,8 +3401,13 @@ fn validate_tabs<'a>(
         if !identities.insert(tab.id.as_str()) {
             return Err(Error::InvalidSnapshot { field: "tab id" });
         }
-        if !has_panes && tab.popups.is_empty() {
+        if !has_panes && tab.popups.is_empty() && !tab.inert {
             return Err(Error::InvalidSnapshot { field: "empty tab" });
+        }
+        if tab.inert
+            && (tab.pending || has_panes || tab.popups.iter().any(|p| p.stopped_reason.is_none()))
+        {
+            return Err(Error::InvalidSnapshot { field: "inert tab" });
         }
         if tab.popups.len() > MAX_ENTRIES {
             return Err(Error::InvalidSnapshot { field: "sessions" });
@@ -3207,12 +3443,12 @@ fn validate_tabs<'a>(
         }
         let mut tab_entries = HashSet::new();
         for popup in &tab.popups {
-            if entries.is_none() {
-                entry_id(&popup.entry)?;
-            }
+            validate_saved_popup(popup)?;
+            entry_id(&popup.entry)?;
             // Project shows the tab's Files pair and never has a popup of its own.
-            if entries.is_some_and(|entries| !entries.contains(popup.entry.as_str()))
-                || popup.entry == PROJECT_ENTRY
+            if entries.is_some_and(|entries| {
+                entries.contains(popup.entry.as_str()) == popup.catalog_missing
+            }) || popup.entry == PROJECT_ENTRY
                 || !tab_entries.insert(popup.entry.as_str())
             {
                 return Err(Error::InvalidSnapshot {
@@ -3222,16 +3458,30 @@ fn validate_tabs<'a>(
         }
         let surfaces = view
             .panes()
-            .map(|p| (&p.id, &p.session, &p.endpoint, &p.attention, "p"))
-            .chain(
-                tab.popups
-                    .iter()
-                    .map(|p| (&p.id, &p.session, &p.endpoint, &p.attention, "u")),
-            );
+            .map(|p| {
+                (
+                    &p.id,
+                    &p.session,
+                    &p.endpoint,
+                    &p.attention,
+                    p.stopped_reason,
+                    "p",
+                )
+            })
+            .chain(tab.popups.iter().map(|p| {
+                (
+                    &p.id,
+                    &p.session,
+                    &p.endpoint,
+                    &p.attention,
+                    p.stopped_reason,
+                    "u",
+                )
+            }));
         let mut rollup = None;
-        for (id, session, endpoint, attention, kind) in surfaces {
+        for (id, session, endpoint, attention, stopped, kind) in surfaces {
             typed_id("surface id", id, kind)?;
-            validate_surface_payload(session, endpoint, attention.as_ref())?;
+            validate_surface_payload(session, endpoint, attention.as_ref(), stopped)?;
             if let Some(attention) = attention {
                 rollup = Some(rollup.map_or(attention.state, |state: AttentionState| {
                     state.min(attention.state)
@@ -3239,7 +3489,7 @@ fn validate_tabs<'a>(
             }
             if !identities.insert(id.as_str())
                 || !sessions.insert(session.as_str())
-                || !endpoints.insert(endpoint.as_slice())
+                || (!endpoint.is_empty() && !endpoints.insert(endpoint.as_slice()))
             {
                 return Err(Error::InvalidSnapshot {
                     field: "surface identity",
@@ -3256,7 +3506,33 @@ fn validate_tabs<'a>(
         }
     }
     for pane in tabs.flat_map(TabRef::panes) {
+        if pane.live && pane.stopped_reason.is_some() {
+            return Err(Error::InvalidSnapshot {
+                field: "stopped pane",
+            });
+        }
         validate_pane_label(pane)?;
+    }
+    Ok(())
+}
+
+fn validate_saved_popup(popup: &Popup) -> Result<()> {
+    if let Some(label) = &popup.saved_label {
+        nonempty("saved popup label", label, MAX_LABEL_BYTES)?;
+    }
+    if let Some(dir) = &popup.launch_directory {
+        validate_absolute_path("popup directory", dir)?;
+        if popup.endpoint.len() > MAX_RECOVERED_SOCKET_BYTES {
+            return Err(Error::FieldTooLong {
+                field: "recovered socket",
+                length: popup.endpoint.len(),
+            });
+        }
+    }
+    if popup.catalog_missing && (popup.saved_label.is_none() || popup.launch_directory.is_none()) {
+        return Err(Error::InvalidSnapshot {
+            field: "missing catalog entry",
+        });
     }
     Ok(())
 }
@@ -3265,9 +3541,18 @@ fn validate_surface_payload(
     session: &str,
     endpoint: &[u8],
     attention: Option<&Attention>,
+    stopped: Option<StoppedReason>,
 ) -> Result<()> {
     identity("session id", session)?;
-    validate_endpoint(endpoint)?;
+    if stopped.is_some() {
+        if !endpoint.is_empty() || attention.is_some() {
+            return Err(Error::InvalidSnapshot {
+                field: "stopped endpoint",
+            });
+        }
+    } else {
+        validate_endpoint(endpoint)?;
+    }
     if let Some(attention) = attention {
         validate_attention(attention)?;
     }
@@ -3946,20 +4231,85 @@ fn decode_availability(decoder: &mut Decoder<'_>, field: &'static str) -> Result
     })
 }
 
-fn encode_failure(encoder: &mut Encoder, failure: &Failure) -> Result<()> {
+fn recovery_terminal_id(id: &str) -> bool {
+    id.len() <= MAX_RECOVERY_TERMINAL_BYTES
+        && id.strip_prefix("terminal-").is_some_and(|number| {
+            !number.starts_with('0')
+                && number.bytes().all(|b| b.is_ascii_digit())
+                && number.parse::<u64>().is_ok()
+        })
+}
+
+fn validate_error(failure: &Failure) -> Result<()> {
     identity("failure code", &failure.code)?;
     nonempty("failure detail", &failure.detail, MAX_DETAIL_BYTES)?;
+    if let Some(effect) = &failure.checkpoint {
+        for ids in [&effect.started, &effect.stopped] {
+            validate_sessions(ids)?;
+            if ids.iter().any(|id| !recovery_terminal_id(id)) {
+                return Err(Error::InvalidValue {
+                    field: "checkpoint terminal",
+                });
+            }
+        }
+        validate_sessions(&effect.registrations)?;
+        if effect.registrations.len() > MAX_WORKSPACES
+            || effect.registrations.iter().any(|id| {
+                id.len() != 48
+                    || !id
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
+        {
+            return Err(Error::InvalidValue {
+                field: "checkpoint registration",
+            });
+        }
+    }
+    Ok(())
+}
+
+fn write_failure(encoder: &mut Encoder, failure: &Failure) {
     encoder.string(&failure.code);
     encoder.string(&failure.detail);
+    encoder.optional(failure.checkpoint.as_deref(), |encoder, effect| {
+        encoder.byte(effect.durability.wire_tag());
+        for list in [&effect.started, &effect.stopped, &effect.registrations] {
+            encoder.items(list, |encoder, id| encoder.string(id));
+        }
+    });
+}
+
+fn encode_failure(encoder: &mut Encoder, failure: &Failure) -> Result<()> {
+    validate_error(failure)?;
+    write_failure(encoder, failure);
     Ok(())
 }
 
 fn decode_failure(decoder: &mut Decoder<'_>) -> Result<Failure> {
     let code = decoder.string("failure code", MAX_ID_BYTES)?;
-    identity("failure code", &code)?;
     let detail = decoder.string("failure detail", MAX_DETAIL_BYTES)?;
-    nonempty("failure detail", &detail, MAX_DETAIL_BYTES)?;
-    Ok(Failure { code, detail })
+    let checkpoint = decoder.optional("checkpoint effect", |d| {
+        let durability = Durability::from_wire_tag(d.byte()?, "durability")?;
+        let mut ids = || {
+            d.items("effect targets", MAX_SESSIONS, |d| {
+                d.string("effect target", MAX_ID_BYTES)
+            })
+        };
+        Ok(Box::new(CheckpointEffect {
+            durability,
+            started: ids()?,
+            stopped: ids()?,
+            registrations: ids()?,
+        }))
+    })?;
+    let failure = Failure {
+        code,
+        detail,
+        checkpoint,
+    };
+    validate_error(&failure)?;
+    Ok(failure)
 }
 
 /// A file to edit is an absolute path within the directory bounds.
@@ -4050,6 +4400,12 @@ fn generation_identity(field: &'static str, value: &str) -> Result<()> {
 }
 
 fn validate_snapshot_identity(snapshot: &Snapshot) -> Result<()> {
+    if let Some(recovery) = &snapshot.recovery {
+        validate_recovery(recovery)?;
+    }
+    if let Some(error) = &snapshot.checkpoint_failure {
+        validate_error(error)?;
+    }
     generation_identity("generation", &snapshot.generation)?;
     generation_identity("created build", &snapshot.created_build)?;
     generation_identity("active build", &snapshot.active_build)?;
@@ -4646,6 +5002,9 @@ mod tests {
 
     fn close_scope() -> CloseScope {
         CloseScope {
+            workspace: "s1".into(),
+            tab: Some("t1".into()),
+            stopped: vec![],
             conditional: false,
             required_ids: Vec::new(),
             generation: "g1-00000000000000000000000000000001".into(),
@@ -4731,18 +5090,18 @@ mod tests {
         for (action, golden) in [
             (
                 Action::SetSidebar { open: false },
-                "454f4e57350001000700000002007231002d00",
+                "454f4e57360001000700000002007231002d00",
             ),
             (
                 Action::SetSidebar { open: true },
-                "454f4e57350001000700000002007231002d01",
+                "454f4e57360001000700000002007231002d01",
             ),
             (
                 Action::CloseColumn {
                     pane: "p2".into(),
                     consent: None,
                 },
-                "454f4e57350001000b00000002007231002c0200703200",
+                "454f4e57360001000b00000002007231002c0200703200",
             ),
         ] {
             let request = Request {
@@ -4788,6 +5147,7 @@ mod tests {
             round_trip(&boundary, encode_response, decode_response);
         }
         let consent = CloseConsent {
+            stopped: vec![],
             workspace: "s1".into(),
             tab: Some("t1".into()),
             check_busy: false,
@@ -4809,16 +5169,44 @@ mod tests {
         let bytes = encode_request(&valid).unwrap();
         assert_eq!(
             hex(&bytes),
-            "454f4e57350001004d00000002007231002c0200703201230067312d30303030303030303030303030303030303030303030303030303030303030310200050072756e2d61050072756e2d6202020073310102007431000000"
+            "454f4e57360001004f00000002007231002c0200703201230067312d30303030303030303030303030303030303030303030303030303030303030310200050072756e2d61050072756e2d62020200733101020074310000000000"
         );
         assert_eq!(decode_request(&bytes).unwrap(), valid);
         let response = Response::Confirm(scope.clone());
         let bytes = encode_response(&response).unwrap();
         assert_eq!(
             hex(&bytes),
-            "454f4e5735008f0070000000230067312d3030303030303030303030303030303030303030303030303030303030303031010200703202020073310100020073310200743100020070320a007465726d696e616c2d32050072756e2d610400666973680001000a007465726d696e616c2d39050072756e2d62000000"
+            "454f4e5736008f007b000000230067312d3030303030303030303030303030303030303030303030303030303030303031010200703202020073310100020073310200743100020070320a007465726d696e616c2d32050072756e2d610400666973680001000a007465726d696e616c2d39050072756e2d620000000200733101020074310000"
         );
         assert_eq!(decode_response(&bytes).unwrap(), response);
+        let stopped = CloseScope {
+            end: CloseEnd::Column,
+            terminals: vec![],
+            untracked: vec![],
+            stopped: vec!["terminal-2".into()],
+            ..scope.clone()
+        };
+        round_trip(
+            &Response::Confirm(stopped.clone()),
+            encode_response,
+            decode_response,
+        );
+        let grant = stopped.consent().unwrap();
+        round_trip(&request(grant.clone()), encode_request, decode_request);
+        assert!(
+            encode_request(&request(CloseConsent {
+                stopped: vec!["terminal-2".into(), "terminal-2".into()],
+                ..grant
+            }))
+            .is_err()
+        );
+        assert!(
+            encode_response(&Response::Confirm(CloseScope {
+                tab: Some("t2".into()),
+                ..scope.clone()
+            }))
+            .is_err()
+        );
         let mut empty = scope.clone();
         empty.pane = None;
         empty.terminals.clear();
@@ -4928,6 +5316,7 @@ mod tests {
         let mut state = snapshot();
         state.workspaces[0].persistent_id = None;
         state.workspaces[0].registration_error = Some(Failure {
+            checkpoint: None,
             code: "registry-busy".into(),
             detail: "registration unavailable; recovered terminals remain usable".into(),
         });
@@ -5065,6 +5454,7 @@ mod tests {
     pub(super) fn maximal_pane(n: usize, attention: Option<Attention>) -> Pane {
         let id = largest_local("p", n);
         Pane {
+            stopped_reason: None,
             label: format!("{id}  {}", "🦀".repeat(MAX_PANE_NAME_CHARS)),
             pinned_name: Some("🦀".repeat(MAX_PANE_NAME_CHARS)),
             tag: Some("🦀".repeat(MAX_PANE_NAME_CHARS)),
@@ -5089,6 +5479,7 @@ mod tests {
             ),
             persistent_id: Some(format!("ps-{index:048x}")),
             registration_error: Some(Failure {
+                checkpoint: None,
                 code: "e".repeat(MAX_ID_BYTES),
                 detail: "e".repeat(MAX_DETAIL_BYTES),
             }),
@@ -5114,6 +5505,7 @@ mod tests {
 
     pub(super) fn pane(id: &str) -> Pane {
         Pane {
+            stopped_reason: None,
             label: id.into(),
             pinned_name: None,
             tag: None,
@@ -5127,6 +5519,10 @@ mod tests {
 
     pub(super) fn popup(id: &str, entry: &str) -> Popup {
         Popup {
+            launch_directory: None,
+            saved_label: None,
+            catalog_missing: false,
+            stopped_reason: None,
             id: id.into(),
             entry: entry.into(),
             session: format!("s{id}"),
@@ -5292,6 +5688,7 @@ mod tests {
             }),
         };
         let tab = |id: &str, columns, popups: Vec<Popup>| Tab {
+            inert: false,
             id: id.into(),
             directory: b"/tmp/\xff".to_vec(),
             pending: false,
@@ -5345,6 +5742,8 @@ mod tests {
             record: None,
         });
         Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -5451,6 +5850,8 @@ mod tests {
         payload.string(&snapshot.active_build);
         payload.byte(0); // no window focus in this forged snapshot
         encode_window_keys(&mut payload, snapshot);
+        encode_recovery(&mut payload, snapshot.recovery.as_ref());
+        payload.optional(snapshot.checkpoint_failure.as_ref(), write_failure);
         frame(SNAPSHOT, payload.bytes).unwrap()
     }
 
@@ -5461,9 +5862,9 @@ mod tests {
         snapshot.input_lock.key = "KeyP".into();
         let response = Response::Snapshot(snapshot.clone());
         let bytes = encode_response(&response).unwrap();
-        let tail = bytes.len() - 8;
+        let tail = bytes.len() - 10;
         assert_eq!(
-            &bytes[tail..],
+            &bytes[tail..tail + 8],
             &[1, ALT | SHIFT, 4, 0, b'K', b'e', b'y', b'P']
         );
         assert_eq!(decode_response(&bytes).unwrap(), response);
@@ -5526,7 +5927,7 @@ mod tests {
             let response = Response::Snapshot(snapshot.clone());
             let bytes = encode_response(&response).unwrap();
             assert_eq!(
-                &bytes[bytes.len() - 9..],
+                &bytes[bytes.len() - 11..bytes.len() - 2],
                 &[mask, 0, ALT | SHIFT, 4, 0, b'K', b'e', b'y', b'I']
             );
             assert_eq!(decode_response(&bytes).unwrap(), response);
@@ -6568,14 +6969,14 @@ mod tests {
         for (action, expected) in [
             (
                 Action::Workspace(WorkspaceAction::CloseTab { tab: "t1".into() }),
-                "454f4e57350001000a00000002007231001202007431",
+                "454f4e57360001000a00000002007231001202007431",
             ),
             (
                 Action::Workspace(WorkspaceAction::SetTabDirectory {
                     tab: "t1".into(),
                     directory: b"/tmp".to_vec(),
                 }),
-                "454f4e57350001001000000002007231000c0200743104002f746d70",
+                "454f4e57360001001000000002007231000c0200743104002f746d70",
             ),
             (
                 Action::InvokePopup {
@@ -6584,7 +6985,7 @@ mod tests {
                     expected_instance: Some("u1".into()),
                     intent: InvokeIntent::Focus,
                 },
-                "454f4e573500010015000000020072310013020074310300676974010200753101",
+                "454f4e573600010015000000020072310013020074310300676974010200753101",
             ),
             (
                 Action::InvokePopup {
@@ -6593,22 +6994,22 @@ mod tests {
                     expected_instance: None,
                     intent: InvokeIntent::Show,
                 },
-                "454f4e5735000100110000000200723100130200743103006769740002",
+                "454f4e5736000100110000000200723100130200743103006769740002",
             ),
-            (Action::CreateColumn, "454f4e573500010006000000020072310016"),
+            (Action::CreateColumn, "454f4e573600010006000000020072310016"),
             (
                 Action::ClosePane { pane: "p2".into() },
-                "454f4e57350001000a00000002007231001702007032",
+                "454f4e57360001000a00000002007231001702007032",
             ),
             (
                 Action::MovePaneSideways(Side::Right),
-                "454f4e573500010006000000020072310019",
+                "454f4e573600010006000000020072310019",
             ),
             (
                 Action::Edit {
                     file: b"/tmp/a".to_vec(),
                 },
-                "454f4e57350001000e00000002007231001a06002f746d702f61",
+                "454f4e57360001000e00000002007231001a06002f746d702f61",
             ),
             (
                 Action::CreatePane {
@@ -6616,7 +7017,7 @@ mod tests {
                     argv: vec![b"hx".to_vec(), b"a".to_vec()],
                     focus: false,
                 },
-                "454f4e57350001001100000002007231001b0000020002006878010061",
+                "454f4e57360001001100000002007231001b0000020002006878010061",
             ),
             (
                 Action::CreatePane {
@@ -6624,7 +7025,7 @@ mod tests {
                     argv: vec![b"hx".to_vec()],
                     focus: true,
                 },
-                "454f4e57350001001200000002007231001b010102007433010002006878",
+                "454f4e57360001001200000002007231001b010102007433010002006878",
             ),
             (
                 Action::CreatePane {
@@ -6632,7 +7033,7 @@ mod tests {
                     argv: vec![],
                     focus: false,
                 },
-                "454f4e57350001000e00000002007231001b0001020074330000",
+                "454f4e57360001000e00000002007231001b0001020074330000",
             ),
             (
                 Action::LaunchTab {
@@ -6640,7 +7041,7 @@ mod tests {
                     argv: vec![],
                     focus: true,
                 },
-                "454f4e57350001000f00000002007231002504002f746d70000001",
+                "454f4e57360001000f00000002007231002504002f746d70000001",
             ),
             (
                 Action::LaunchTab {
@@ -6648,44 +7049,44 @@ mod tests {
                     argv: vec![b"hx".to_vec(), b"a".to_vec()],
                     focus: false,
                 },
-                "454f4e57350001001600000002007231002504002f746d7002000200687801006100",
+                "454f4e57360001001600000002007231002504002f746d7002000200687801006100",
             ),
             (
                 Action::ToggleSidebar,
-                "454f4e57350001000600000002007231001c",
+                "454f4e57360001000600000002007231001c",
             ),
             (
                 Action::FocusAttention {
                     tab: "t1".into(),
                     target: "p2".into(),
                 },
-                "454f4e57350001000e00000002007231001d0200743102007032",
+                "454f4e57360001000e00000002007231001d0200743102007032",
             ),
             (
                 Action::NextAttention,
-                "454f4e57350001000600000002007231001e",
+                "454f4e57360001000600000002007231001e",
             ),
             (
                 Action::PreviousAttention,
-                "454f4e57350001000600000002007231001f",
+                "454f4e57360001000600000002007231001f",
             ),
             (
                 Action::ReadTerminal {
                     target: "p2".into(),
                 },
-                "454f4e57350001000a00000002007231002602007032",
+                "454f4e57360001000a00000002007231002602007032",
             ),
             (
                 Action::ReadTerminalHistory {
                     target: "p2".into(),
                 },
-                "454f4e57350001000a00000002007231002902007032",
+                "454f4e57360001000a00000002007231002902007032",
             ),
             (
                 Action::EditTerminalHistory {
                     target: "p2".into(),
                 },
-                "454f4e57350001000a00000002007231002a02007032",
+                "454f4e57360001000a00000002007231002a02007032",
             ),
             (
                 Action::SendTerminal {
@@ -6694,7 +7095,7 @@ mod tests {
                     input: TerminalInput::Paste("hi".into()),
                 },
                 // v27's u32-length paste.
-                "454f4e57350001001300000002007231002700020070320000020000006869",
+                "454f4e57360001001300000002007231002700020070320000020000006869",
             ),
             (
                 Action::SendTerminal {
@@ -6702,7 +7103,7 @@ mod tests {
                     force: true,
                     input: TerminalInput::Enter,
                 },
-                "454f4e57350001000d00000002007231002700020075310101",
+                "454f4e57360001000d00000002007231002700020075310101",
             ),
         ] {
             let request = Request {
@@ -6728,7 +7129,7 @@ mod tests {
         let bytes = encode_request(&request).unwrap();
         assert_eq!(
             hex(&bytes),
-            "454f4e57350001001a00000002007231010e007465726d696e616c2d322e392d311b01000000",
+            "454f4e57360001001a00000002007231010e007465726d696e616c2d322e392d311b01000000",
         );
         assert_eq!(decode_request(&bytes).unwrap(), request);
         for caller in ["", "session 2"] {
@@ -6740,6 +7141,8 @@ mod tests {
         }
 
         let snapshot = Response::Snapshot(Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -6772,6 +7175,7 @@ mod tests {
                 }),
             }],
             tabs: vec![Tab {
+                inert: false,
                 id: "t1".into(),
                 directory: b"/tmp".to_vec(),
                 pending: false,
@@ -6847,6 +7251,7 @@ mod tests {
             busy: None,
         });
         let failure = Response::Failure(Failure {
+            checkpoint: None,
             code: "busy".into(),
             detail: "no".into(),
         });
@@ -6854,22 +7259,22 @@ mod tests {
             (
                 snapshot,
                 concat!(
-                    "454f4e5735008100d5010000010002000200010001000000020074310000004100008040010003",
-                    "006769740300476974000404004b65794701000200743104002f746d7000010200703301020075",
-                    "31030002007031030073703103002f703101020070310000000002007032030073703203002f70",
-                    "3201020070320000000002007033030073703303002f703301020070330000000102ff0500636f",
-                    "6465780600656f6e2d396101007401006d01000000000000000002000100020075310300676974",
-                    "030073753103002f75310000010100640000000000000001002c0100002a01f401000000000000",
-                    "0001015a00000000000000020060270000070000602700003c000105004661626c6500015f0000",
-                    "000000000001000001020073310200733101000200733101330070732d30313233343536373839",
-                    "616263646566303132333435363738396162636465663030303030303030303030303030303100",
-                    "000100010000000000230067312d30303030303030303030303030303030303030303030303030",
-                    "30303030303031230067312d303030303030303030303030303030303030303030303030303030",
-                    "3030303031230067312d3030303030303030303030303030303030303030303030303030303030",
-                    "3030310000000504004b657949",
+                    "454f4e5736008100df0100000100020002000100010000000200743100000041000080400100",
+                    "03006769740300476974000404004b65794701000200743104002f746d700000010200703301",
+                    "02007531030002007031030073703103002f7031010200703100000000000200703203007370",
+                    "3203002f70320102007032000000000002007033030073703303002f70330102007033000000",
+                    "0102ff0500636f6465780600656f6e2d396101007401006d0100000000000000000200000100",
+                    "020075310300676974030073753103002f753100000000000001010064000000000000000100",
+                    "2c0100002a01f4010000000000000001015a0000000000000002006027000007000060270000",
+                    "3c000105004661626c6500015f00000000000000010000010200733102007331010002007331",
+                    "01330070732d3031323334353637383961626364656630313233343536373839616263646566",
+                    "3030303030303030303030303030303100000100010000000000230067312d30303030303030",
+                    "30303030303030303030303030303030303030303030303031230067312d3030303030303030",
+                    "303030303030303030303030303030303030303030303031230067312d303030303030303030",
+                    "30303030303030303030303030303030303030303030310000000504004b6579490000",
                 ),
             ),
-            (failure, "454f4e57350082000a00000004006275737902006e6f"),
+            (failure, "454f4e57360082000b00000004006275737902006e6f00"),
             (
                 Response::Text(TerminalText {
                     target: terminal_target(TargetId::Pane("p2".into()), "terminal-2"),
@@ -6884,7 +7289,7 @@ mod tests {
                     text: "a\nb".into(),
                 }),
                 concat!(
-                    "454f4e573500860038000000",
+                    "454f4e573600860038000000",
                     // Workspace, tab, pane p2 and its terminal; no caller.
                     "020073310200743100020070320a007465726d696e616c2d3200",
                     // Revision, alternate screen, 24x80, title, directory,
@@ -6907,7 +7312,7 @@ mod tests {
                     text: "a\nb".into(),
                 }),
                 concat!(
-                    "454f4e5735008d003c000000",
+                    "454f4e5736008d003c000000",
                     "020073310200743100020070320a007465726d696e616c2d3200",
                     // Revision, primary screen, 24x80, title, directory,
                     // omitted lines, cut bytes, then the u32-length text.
@@ -6923,7 +7328,7 @@ mod tests {
                     enter_delay_ms: 300,
                 }),
                 concat!(
-                    "454f4e573500870036000000020073310200743100020070320a007465726d696e616c2d32010200",
+                    "454f4e573600870036000000020073310200743100020070320a007465726d696e616c2d32010200",
                     "73310200743101020075310a007465726d696e616c2d33012c01",
                 ),
             ),
@@ -6934,7 +7339,7 @@ mod tests {
                     popup: terminal_target(TargetId::Popup("u1".into()), "terminal-3"),
                 }),
                 concat!(
-                    "454f4e5735008e0033000000",
+                    "454f4e5736008e0033000000",
                     // Pane p2 and its terminal, no caller, then popup u1 and
                     // its terminal.
                     "020073310200743100020070320a007465726d696e616c2d3200",
@@ -6945,7 +7350,7 @@ mod tests {
                 Response::Ended(Ended {
                     generation: "g1-00000000000000000000000000000001".into(),
                 }),
-                "454f4e573500850025000000230067312d3030303030303030303030303030303030303030303030303030303030303031",
+                "454f4e573600850025000000230067312d3030303030303030303030303030303030303030303030303030303030303031",
             ),
         ] {
             let bytes = encode_response(&response).unwrap();
@@ -6969,11 +7374,12 @@ mod tests {
                 ..runtime_fixture()
             }),
             concat!(
-                "454f4e5735008300b6000000230067312d3030303030303030303030303030303030303030303030",
-                "3030303030303030310500302e392e30350002006f6b010002007331010500726561647900040062",
-                "7573790000000000000000000000230067312d303030303030303030303030303030303030303030",
-                "3030303030303030303031230067312d303030303030303030303030303030303030303030303030",
-                "30303030303030310100020073310b00666978747572652d72756e00080001000000",
+                "454f4e5736008300b6000000230067312d303030303030303030303030303030303030303030",
+                "30303030303030303030310500302e392e30360002006f6b0100020073310105007265616479",
+                "000400627573790000000000000000000000230067312d303030303030303030303030303030",
+                "3030303030303030303030303030303031230067312d30303030303030303030303030303030",
+                "303030303030303030303030303030310100020073310b00666978747572652d72756e000800",
+                "01000000",
             ),
         );
         let bytes = encode_lifecycle_response(&response).unwrap();
@@ -7017,6 +7423,8 @@ mod tests {
             }),
         };
         Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -7042,6 +7450,7 @@ mod tests {
             },
             entries: Vec::new(),
             tabs: vec![Tab {
+                inert: false,
                 id: "t1".into(),
                 directory: b"/".to_vec(),
                 pending: false,
@@ -7082,15 +7491,16 @@ mod tests {
         assert_eq!(
             hex(&bytes),
             concat!(
-                "454f4e573500810047010000010001000100000002007431000000000000000000000100020074",
-                "3101002f00010200703100010002007031030073703103002f7031010200703100000001012800",
-                "000000000000000100000000000000000000000001000000000000020200733102007331010002",
-                "00733101330070732d303132333435363738396162636465663031323334353637383961626364",
-                "656630303030303030303030303030303031000001000100010002007331020074310200703101",
-                "0128000000000000000001000000000000000000000000230067312d3030303030303030303030",
-                "303030303030303030303030303030303030303031230067312d30303030303030303030303030",
-                "30303030303030303030303030303030303031230067312d303030303030303030303030303030",
-                "30303030303030303030303030303030310000000504004b657949",
+                "454f4e57360081004b0100000100010001000000020074310000000000000000000001000200",
+                "743101002f0000010200703100010002007031030073703103002f7031010200703100000001",
+                "0128000000000000000001000000000000000000000000000100000000000002020073310200",
+                "733101000200733101330070732d303132333435363738396162636465663031323334353637",
+                "3839616263646566303030303030303030303030303030310000010001000100020073310200",
+                "743102007031010128000000000000000001000000000000000000000000230067312d303030",
+                "3030303030303030303030303030303030303030303030303030303031230067312d30303030",
+                "30303030303030303030303030303030303030303030303030303031230067312d3030303030",
+                "3030303030303030303030303030303030303030303030303030310000000504004b65794900",
+                "00",
             ),
         );
         assert_eq!(decode_response(&bytes).unwrap(), snapshot);
@@ -7127,20 +7537,21 @@ mod tests {
         assert_eq!(
             hex(&bytes),
             concat!(
-                "454f4e573500810008020000010001000100000002007431000000000000000000000100020074",
-                "3101002f00010200703100010002007031030073703103002f7031010200703100000001012800",
-                "000000000000000100000000000000000000000001000000000000020200733102007331010002",
-                "00733101330070732d303132333435363738396162636465663031323334353637383961626364",
-                "656630303030303030303030303030303031000001000100010002007331020074310200703101",
-                "01280000000000000000010000000000000000000001010a00772d313233346162636423006731",
-                "2d3030303030303030303030303030303030303030303030303030303030303031010400686572",
-                "65012a000000000000000103000001230067312d30303030303030303030303030303030303030",
-                "30303030303030303030303031230067312d303030303030303030303030303030303030303030",
-                "303030303030303030303101010000230067312d30303030303030303030303030303030303030",
-                "303030303030303030303030320000000100070000230067312d30303030303030303030303030",
-                "30303030303030303030303030303030303031230067312d303030303030303030303030303030",
-                "3030303030303030303030303030303031230067312d3030303030303030303030303030303030",
-                "3030303030303030303030303030310000000504004b657949",
+                "454f4e57360081000c0200000100010001000000020074310000000000000000000001000200",
+                "743101002f0000010200703100010002007031030073703103002f7031010200703100000001",
+                "0128000000000000000001000000000000000000000000000100000000000002020073310200",
+                "733101000200733101330070732d303132333435363738396162636465663031323334353637",
+                "3839616263646566303030303030303030303030303030310000010001000100020073310200",
+                "7431020070310101280000000000000000010000000000000000000001010a00772d31323334",
+                "61626364230067312d3030303030303030303030303030303030303030303030303030303030",
+                "30303101040068657265012a000000000000000103000001230067312d303030303030303030",
+                "3030303030303030303030303030303030303030303031230067312d30303030303030303030",
+                "3030303030303030303030303030303030303030303101010000230067312d30303030303030",
+                "303030303030303030303030303030303030303030303030320000000100070000230067312d",
+                "3030303030303030303030303030303030303030303030303030303030303031230067312d30",
+                "30303030303030303030303030303030303030303030303030303030303031230067312d3030",
+                "3030303030303030303030303030303030303030303030303030303030310000000504004b65",
+                "79490000",
             )
         );
         assert_eq!(decode_response(&bytes).unwrap(), response);
@@ -7176,7 +7587,7 @@ mod tests {
         snapshot.busy = None;
         let without = hex(&encode_response(&Response::Snapshot(snapshot)).unwrap());
         // Identity, absent focus and window key settings follow the busy list.
-        let identity_at = without.len() - 2 * (111 + 1 + 9);
+        let identity_at = without.len() - 2 * (111 + 1 + 9 + 2);
         assert_eq!(
             &hex(&bytes)[24..],
             format!(
@@ -7195,9 +7606,9 @@ mod tests {
         assert_eq!(
             hex(&bytes),
             concat!(
-                "454f4e5735008300d1000000230067312d3030303030303030303030303030303030303030303030",
-                "3030303030303030310500302e392e30350002006f6b000001050072656164790105007265616479",
-                "000000000000000000",
+                "454f4e5736008300d1000000230067312d303030303030303030303030303030303030303030",
+                "30303030303030303030310500302e392e30360002006f6b0000010500726561647901050072",
+                "65616479000000000000000000",
             )
             .to_owned()
                 + busy_bytes
@@ -7288,6 +7699,7 @@ mod tests {
             Err(Error::InvalidKind { value: ENDED })
         );
         let failure = Failure {
+            checkpoint: None,
             code: "busy".into(),
             detail: "no".into(),
         };
@@ -7388,6 +7800,7 @@ mod tests {
                 |id| Action::CloseColumn {
                     pane: "p7".into(),
                     consent: Some(CloseConsent {
+                        stopped: vec![],
                         workspace: "s1".into(),
                         tab: Some("t1".into()),
                         check_busy: false,
@@ -8487,6 +8900,14 @@ mod tests {
         }
     }
 
+    pub(super) fn recovery_fields_bound() -> usize {
+        let diagnostic = 2 + MAX_ID_BYTES + 2 + MAX_DETAIL_BYTES;
+        let recovery = 1 + 1 + diagnostic + 1 + 2 + MAX_DIRECTORY_BYTES;
+        let terminal = 2 + "terminal-".len() + u64::MAX.to_string().len();
+        let effects = 1 + 1 + 6 + 2 * MAX_SESSIONS * terminal + MAX_WORKSPACES * (2 + 48);
+        recovery + 1 + diagnostic + effects
+    }
+
     #[test]
     fn every_legal_snapshot_fits_the_frame_budget() {
         // Bound panes and popups separately; charge selected-popup IDs to popups.
@@ -8526,6 +8947,9 @@ mod tests {
             + 2 * (1 + 2 + MAX_PANE_NAME_BYTES)
             + attention;
         let popup_bytes = 2 * id + entry_id + 2 + MAX_ENDPOINT_BYTES + attention;
+        let pane_bytes = pane_bytes + 2;
+        let popup_bytes =
+            popup_bytes + 2 + 1 + 1 + 2 + MAX_LABEL_BYTES + 1 + 2 + MAX_RECOVERED_SOCKET_BYTES;
         let surface = pane_bytes.max(popup_bytes + id);
         let upper_bound = HEADER_BYTES
             + 2
@@ -8565,7 +8989,13 @@ mod tests {
             + 2
             + MAX_BUSY_TERMINALS * (4 * id + 1 + 2 + MAX_PANE_LABEL_BYTES)
             + 2;
-        let upper_bound = upper_bound + 111 + 3 + MAX_TARGET_BYTES;
+        let upper_bound = upper_bound + 111 + 3 + MAX_TARGET_BYTES + MAX_TABS;
+        // Recovery diagnostics address canonical terminal-N identities, whose
+        // shorter per-slot bound leaves room for the affected IDs and paths.
+        let recovery_bound = upper_bound
+            - MAX_SESSIONS * (MAX_ID_BYTES - MAX_RECOVERY_TERMINAL_BYTES)
+            + recovery_fields_bound();
+        let upper_bound = (upper_bound + 2).max(recovery_bound);
         assert!(upper_bound <= MAX_MESSAGE_BYTES, "{upper_bound}");
 
         for all_panes in [false, true] {
@@ -8609,6 +9039,10 @@ mod tests {
                         .map(|i| {
                             let n = t * per_tab + i;
                             Popup {
+                                launch_directory: None,
+                                saved_label: None,
+                                catalog_missing: false,
+                                stopped_reason: None,
                                 id: largest_local("u", n),
                                 entry: state.entries[i].id.clone(),
                                 session: padded_name("s", n, MAX_ID_BYTES),
@@ -8618,6 +9052,7 @@ mod tests {
                         })
                         .collect();
                     Tab {
+                        inert: false,
                         id: largest_local("t", t),
                         directory: vec![b'/'; MAX_DIRECTORY_BYTES],
                         pending: false,

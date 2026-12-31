@@ -8,6 +8,7 @@ fn sidebar_snapshot() -> Snapshot {
     };
 
     let pane = |id: &str| Pane {
+        stopped_reason: None,
         label: id.into(),
         pinned_name: None,
         tag: None,
@@ -18,6 +19,8 @@ fn sidebar_snapshot() -> Snapshot {
         attention: None,
     };
     Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -50,6 +53,7 @@ fn sidebar_snapshot() -> Snapshot {
             }),
         }],
         tabs: vec![Tab {
+            inert: false,
             id: "t1".into(),
             directory: b"/work".to_vec(),
             pending: false,
@@ -62,6 +66,10 @@ fn sidebar_snapshot() -> Snapshot {
                 })
                 .into(),
             popups: vec![Popup {
+                stopped_reason: None,
+                catalog_missing: false,
+                launch_directory: None,
+                saved_label: None,
                 id: "u1".into(),
                 entry: "agent".into(),
                 session: "session-u1".into(),
@@ -645,6 +653,7 @@ fn agent_sidebar_rows_show_attention_in_tab_order_and_reveal_the_focused_row() {
         others: 0,
     };
     let pane = |id: &str, attention: Option<Attention>| Pane {
+        stopped_reason: None,
         label: id.into(),
         pinned_name: None,
         tag: None,
@@ -655,6 +664,7 @@ fn agent_sidebar_rows_show_attention_in_tab_order_and_reveal_the_focused_row() {
         attention,
     };
     let tab = |id: &str, directory: &str, panes: Vec<Pane>, popups, rollup| Tab {
+        inert: false,
         id: id.into(),
         directory: directory.as_bytes().to_vec(),
         pending: false,
@@ -698,6 +708,8 @@ fn agent_sidebar_rows_show_attention_in_tab_order_and_reveal_the_focused_row() {
         }),
     };
     let snapshot = Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -736,6 +748,10 @@ fn agent_sidebar_rows_show_attention_in_tab_order_and_reveal_the_focused_row() {
                 "/home/u/site",
                 vec![pane("p2", Some(needs_input)), pane("p3", None)],
                 vec![Popup {
+                    stopped_reason: None,
+                    catalog_missing: false,
+                    launch_directory: None,
+                    saved_label: None,
                     id: "u2".into(),
                     entry: "agent".into(),
                     session: "session-u2".into(),

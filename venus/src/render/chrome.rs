@@ -3126,7 +3126,7 @@ impl Renderer {
                 let gap =
                     self.build_frame_title(&title, row, workspace.chrome, title_color, stroke);
                 self.push_heading_pill(rectangles, gap, pill);
-                self.capture_title(first, "popup");
+                self.capture_title(first, "popup", label);
                 self.push_heading_button(
                     workspace,
                     focus,
@@ -3394,7 +3394,7 @@ impl Renderer {
                     self.build_border_title(stack_label, row, card, width.max(0.0), color)
                 };
                 self.push_heading_pill(rectangles, gap, pill.is_some());
-                self.capture_title(first_text, &format!("stack:{stack_index}"));
+                self.capture_title(first_text, &format!("stack:{stack_index}"), "");
                 // Without its notch the button sits in a gap in the top edge.
                 let button_gap = target
                     .filter(|_| tab.is_none_or(|tab| tab.action.is_none()))
@@ -3683,8 +3683,8 @@ impl Renderer {
         })
     }
 
-    /// A popup's title or a Stack's label, drawn only.
-    fn capture_title(&mut self, first: usize, key: &str) {
+    /// A popup's title keeps its full accessible name after fitting the drawn text.
+    fn capture_title(&mut self, first: usize, key: &str, label: &str) {
         if self.headings.is_none() {
             return;
         }
@@ -3698,7 +3698,7 @@ impl Renderer {
                 HeadingTarget::Title(key.into()),
                 ControlState::Inert,
                 rect,
-                "",
+                label,
             )
         });
     }
@@ -4790,6 +4790,8 @@ mod tests {
             Column, Pane, PopupGeometry, Sidebar, Snapshot, Tab,
         };
         let snapshot = Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -4807,6 +4809,7 @@ mod tests {
             },
             entries: Vec::new(),
             tabs: vec![Tab {
+                inert: false,
                 id: "t1".into(),
                 directory: b"/tmp".to_vec(),
                 pending: false,
@@ -4814,6 +4817,7 @@ mod tests {
                 selected_popup: None,
                 columns: vec![Column {
                     panes: vec![Pane {
+                        stopped_reason: None,
                         label: "p1".into(),
                         pinned_name: None,
                         tag: None,
@@ -6578,6 +6582,7 @@ mod tests {
             }),
         };
         let pane = |id: &str, attention| Pane {
+            stopped_reason: None,
             id: id.into(),
             label: id.into(),
             pinned_name: None,
@@ -6588,6 +6593,8 @@ mod tests {
             attention,
         };
         Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -6617,6 +6624,7 @@ mod tests {
                 shortcut: PopupKey::Unbound,
             }],
             tabs: vec![Tab {
+                inert: false,
                 id: "t1".into(),
                 directory: b"/tmp".to_vec(),
                 pending: false,
@@ -6627,6 +6635,10 @@ mod tests {
                     expanded: "p2".into(),
                 }],
                 popups: vec![Popup {
+                    stopped_reason: None,
+                    catalog_missing: false,
+                    launch_directory: None,
+                    saved_label: None,
                     id: "u1".into(),
                     entry: "agent".into(),
                     session: "terminal-u1".into(),
@@ -10538,6 +10550,8 @@ mod tests {
         )
         .unwrap();
         let snapshot = Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -10566,6 +10580,7 @@ mod tests {
                 .into_iter()
                 .enumerate()
                 .map(|(index, directory)| Tab {
+                    inert: false,
                     pending: false,
                     selected_popup: None,
                     popups: Vec::new(),
@@ -10574,6 +10589,7 @@ mod tests {
                     selected_pane: Some(format!("p{}", index + 1)),
                     columns: vec![eon_workspace_protocol::current::Column {
                         panes: vec![Pane {
+                            stopped_reason: None,
                             label: format!("p{}", index + 1),
                             pinned_name: None,
                             tag: None,
@@ -10666,6 +10682,7 @@ mod tests {
         );
         let mut snapshot = snapshot;
         snapshot.tabs[1].columns[0].panes.push(Pane {
+            stopped_reason: None,
             label: "p3  offline".into(),
             pinned_name: None,
             tag: None,
@@ -11031,6 +11048,10 @@ mod tests {
         snapshot.tabs[1]
             .popups
             .push(eon_workspace_protocol::current::Popup {
+                stopped_reason: None,
+                catalog_missing: false,
+                launch_directory: None,
+                saved_label: None,
                 id: "u1".into(),
                 entry: "files".into(),
                 session: "files-session".into(),
@@ -11142,6 +11163,10 @@ mod tests {
             shortcut: PopupKey::Unbound,
         });
         snapshot.tabs[1].popups.push(Popup {
+            stopped_reason: None,
+            catalog_missing: false,
+            launch_directory: None,
+            saved_label: None,
             id: "u2".into(),
             entry: "agent".into(),
             session: "popup".into(),
@@ -11204,6 +11229,7 @@ mod tests {
         let font = std::env::var_os("EON_VENUS_TEST_SANS_FONT")
             .expect("EON_VENUS_TEST_SANS_FONT names Eon's packaged Open Sans; run in nix develop");
         let tab = |index: usize, directory: &str| Tab {
+            inert: false,
             id: format!("t{index}"),
             directory: directory.as_bytes().to_vec(),
             pending: false,
@@ -11211,6 +11237,7 @@ mod tests {
             selected_popup: None,
             columns: vec![Column {
                 panes: vec![Pane {
+                    stopped_reason: None,
                     label: format!("p{index}"),
                     pinned_name: None,
                     tag: None,
@@ -11226,6 +11253,8 @@ mod tests {
             attention_rollup: None,
         };
         let snapshot = Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,

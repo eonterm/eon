@@ -2233,6 +2233,7 @@ fn control(
         };
         let id = &target.id;
         let mut grant = CloseConsent {
+            stopped: vec![],
             generation: resolved.generation.clone(),
             workspace: id.clone(),
             tab: None,
@@ -2303,7 +2304,6 @@ fn control(
             match super::control::send_close_on(stream, caller.clone(), request, grant) {
                 Ok(ControlResponse::Workspace(Response::Confirm(scope))) => {
                     grant = scope.consent().ok_or("empty session close scope")?;
-                    grant.tab = None;
                     extra = scope
                         .untracked
                         .iter()
@@ -2372,8 +2372,7 @@ pub(crate) fn send_control(
         }
     };
     if json_session && let ControlResponse::Workspace(Response::Confirm(scope)) = &response {
-        let mut grant = scope.consent().ok_or("empty session close scope")?;
-        grant.tab = None;
+        let grant = scope.consent().ok_or("empty session close scope")?;
         let id = grant.workspace.clone();
         let request = Action::Workspace(WorkspaceAction::CloseWorkspace {
             workspace: SessionTarget::LocalId(id.clone()),
@@ -3045,6 +3044,7 @@ fn close_inspected(
         ("rerun with --yes", None)
     };
     let mut grant = CloseConsent {
+        stopped: vec![],
         generation: snapshot.generation.clone(),
         workspace: snapshot.workspace.clone(),
         tab: Some(tab.into()),
@@ -3058,7 +3058,7 @@ fn close_inspected(
         },
     };
     loop {
-        let answered = !grant.runs.is_empty();
+        let answered = !grant.runs.is_empty() || !grant.stopped.is_empty();
         let reply = super::control::connect_control(socket).and_then(|stream| {
             super::control::send_close_on(stream, caller.clone(), action.clone(), grant)
         });
@@ -3620,6 +3620,9 @@ fn column_close_human(scope: &CloseScope, changed: bool) -> String {
     for run in &scope.untracked {
         output.push_str(&format!("  {}    in no tab    running\n", run.terminal));
     }
+    for id in &scope.stopped {
+        output.push_str(&format!("  {id}    remove stopped slot\n"));
+    }
     output.push_str("Nothing was closed.\n");
     output
 }
@@ -3647,7 +3650,8 @@ fn column_close_json(scope: &CloseScope, error: &Failure) -> serde_json::Value {
     json!({ "schema_version": 1, "error": { "code": error.code, "detail": error.detail }, "close": {
         "generation": scope.generation, "pane": scope.pane, "end": match scope.end {
             CloseEnd::Target | CloseEnd::Column => "column", CloseEnd::Session => "session", CloseEnd::Window => "window"
-        }, "session": scope.session, "terminals": terminals, "untracked": untracked } })
+        }, "session": scope.session, "terminals": terminals, "untracked": untracked,
+        "workspace": scope.workspace, "tab": scope.tab, "stopped": scope.stopped } })
 }
 
 fn report_column_refusal(scope: &CloseScope, changed: bool, json: bool) -> Result<i32, String> {
@@ -5201,9 +5205,12 @@ mod tests {
     const ESCAPED_NAME: &str = r"A\u{2028}\u{202e}\u{301}B";
 
     #[test]
-    fn column_close_refusals_show_runtimes_scope() {
+    fn column_close_steps_follow_runtimes_answer() {
         use eon_workspace_protocol::current::{CloseTerminal, TerminalTarget, UntrackedRun};
         let mut scope = CloseScope {
+            workspace: "s1".into(),
+            tab: Some("t1".into()),
+            stopped: vec![],
             conditional: false,
             required_ids: Vec::new(),
             generation: "g1".into(),
@@ -5287,11 +5294,11 @@ mod tests {
         popup.run = "run-b".into();
         popup.name = DISPLAY_NAME.into();
         scope.terminals.push(popup);
-        let close = "{\"close\":{\"end\":\"session\",\"generation\":\"g1\",\"pane\":\"p3\",\"session\":\"A\u{2028}\u{202e}\u{301}B\",\
+        let close = "{\"close\":{\"end\":\"session\",\"generation\":\"g1\",\"pane\":\"p3\",\"session\":\"A\u{2028}\u{202e}\u{301}B\",\"stopped\":[],\"tab\":\"t1\",\
                      \"terminals\":[{\"busy\":true,\"name\":\"p2  A\u{2028}\u{301}B\",\"pane\":\"p3\",\"popup\":null,\"run\":\"run-a\",\
                      \"session\":\"s1\",\"tab\":\"t1\",\"terminal\":\"terminal-1\"},{\"busy\":true,\"name\":\"A\u{2028}\u{202e}\u{301}B\",\
                      \"pane\":null,\"popup\":\"u1\",\"run\":\"run-b\",\"session\":\"s1\",\"tab\":\"t1\",\"terminal\":\"terminal-2\"}],\
-                     \"untracked\":[]},\"error\":";
+                     \"untracked\":[],\"workspace\":\"s1\"},\"error\":";
         for changed in [false, true] {
             let error = column_close_failure(scope.pane.as_deref().unwrap_or_default(), changed);
             let value = column_close_json(&scope, &error);
@@ -7232,6 +7239,7 @@ mod tests {
             Sidebar, Tab, TargetId, TerminalTarget,
         };
         let pane = |id: &str, session: &str| Pane {
+            stopped_reason: None,
             id: id.into(),
             label: id.into(),
             pinned_name: None,
@@ -7251,6 +7259,8 @@ mod tests {
             name: name.into(),
         };
         let base_snapshot = || Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             input_lock: crate::fixtures::input_lock(),
             input_locked: false,
@@ -7281,6 +7291,7 @@ mod tests {
             }],
             tabs: vec![
                 Tab {
+                    inert: false,
                     id: "t1".into(),
                     directory: b"/".to_vec(),
                     pending: false,
@@ -7294,6 +7305,7 @@ mod tests {
                     attention_rollup: None,
                 },
                 Tab {
+                    inert: false,
                     id: "t2".into(),
                     directory: b"/".to_vec(),
                     pending: false,
@@ -7303,6 +7315,10 @@ mod tests {
                     }],
                     selected_pane: Some("p2".into()),
                     popups: vec![Popup {
+                        stopped_reason: None,
+                        catalog_missing: false,
+                        launch_directory: None,
+                        saved_label: None,
                         id: "u1".into(),
                         entry: "git".into(),
                         session: "s4".into(),
@@ -7357,16 +7373,16 @@ mod tests {
             busy_item("t2", TargetId::Pane("p2".into()), "s2", PANE_LABEL),
             busy_item("t2", TargetId::Popup("u1".into()), "s4", DISPLAY_NAME),
         ];
-        let expected = "{\"focus\":null,\"created_build\":\"g1-00000000000000000000000000000001\",\"active_build\":\"g1-00000000000000000000000000000001\",\
+        let expected = "{\"focus\":null,\"created_build\":\"g1-00000000000000000000000000000001\",\"active_build\":\"g1-00000000000000000000000000000001\",\"recovery\":null,\"checkpoint_failure\":null,\
              \"active_tab\":\"t1\",\"input_locked\":false,\"geometry\":{\"side_margin\":0,\"vertical_margin\":0},\
              \"entries\":[{\"id\":\"git\",\"label\":\"A\u{2028}\u{202e}\u{301}B\",\"keybinding\":null,\"overridden_by\":null,\"default_keybinding\":null}],\
-             \"tabs\":[{\"id\":\"t1\",\"directory\":\"/\",\"pending\":false,\"selected_pane\":\"p1\",\"selected_popup\":null,\"attention_rollup\":null,\
+             \"tabs\":[{\"id\":\"t1\",\"directory\":\"/\",\"pending\":false,\"content_state\":\"normal\",\"inert_reason\":null,\"selected_pane\":\"p1\",\"selected_popup\":null,\"attention_rollup\":null,\
              \"panes\":[{\"id\":\"p1\",\"column\":1,\"expanded\":true,\"terminal\":\"s1\",\"live\":true,\"label\":\"p1\",\
-             \"pinned_name\":null,\"tag\":null,\"attention\":null}],\"popups\":[]},{\"id\":\"t2\",\"directory\":\"/\",\"pending\":false,\
+             \"pinned_name\":null,\"tag\":null,\"state\":\"live\",\"stopped_reason\":null,\"attention\":null}],\"popups\":[]},{\"id\":\"t2\",\"directory\":\"/\",\"pending\":false,\"content_state\":\"normal\",\"inert_reason\":null,\
              \"selected_pane\":\"p2\",\"selected_popup\":null,\"attention_rollup\":null,\"panes\":[{\"id\":\"p2\",\"column\":1,\"expanded\":true,\
-             \"terminal\":\"s2\",\"live\":true,\"label\":\"p2  A\u{2028}\u{301}B\",\"pinned_name\":null,\"tag\":null,\"attention\":null},\
-             {\"id\":\"p3\",\"column\":1,\"expanded\":false,\"terminal\":\"s3\",\"live\":true,\"label\":\"p3\",\"pinned_name\":null,\"tag\":null,\"attention\":null}],\
-             \"popups\":[{\"id\":\"u1\",\"entry\":\"git\",\"terminal\":\"s4\",\"chosen\":false,\"attention\":null}]}],\"sidebar\":\"off\",\
+             \"terminal\":\"s2\",\"live\":true,\"label\":\"p2  A\u{2028}\u{301}B\",\"pinned_name\":null,\"tag\":null,\"state\":\"live\",\"stopped_reason\":null,\"attention\":null},\
+             {\"id\":\"p3\",\"column\":1,\"expanded\":false,\"terminal\":\"s3\",\"live\":true,\"label\":\"p3\",\"pinned_name\":null,\"tag\":null,\"state\":\"live\",\"stopped_reason\":null,\"attention\":null}],\
+             \"popups\":[{\"id\":\"u1\",\"entry\":\"git\",\"terminal\":\"s4\",\"chosen\":false,\"state\":\"live\",\"stopped_reason\":null,\"catalog_state\":\"present\",\"label\":null,\"launch_directory\":null,\"attention\":null}]}],\"sidebar\":\"off\",\
              \"codex_quota\":null,\"claude_quota\":null,\"google_quota\":null,\"codex_quota_failure\":null,\"claude_quota_failure\":null,\
              \"google_quota_failure\":null,\"attention_queue\":[],\"running\":null,\"busy\":{\"terminals\":[{\"session\":\"s1\",\"tab\":\"t2\",\
              \"pane\":\"p2\",\"popup\":null,\"terminal\":\"s2\",\"name\":\"p2  A\u{2028}\u{301}B\"},{\"session\":\"s1\",\"tab\":\"t2\",\
@@ -7378,6 +7394,9 @@ mod tests {
     fn close_warning_uses_the_current_end_and_busy_terminals() {
         use eon_workspace_protocol::current::{CloseTerminal, TerminalTarget};
         let mut scope = CloseScope {
+            workspace: "s1".into(),
+            tab: Some("t1".into()),
+            stopped: vec![],
             conditional: false,
             required_ids: Vec::new(),
             generation: "g1".into(),

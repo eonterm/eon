@@ -1095,6 +1095,7 @@ mod tests {
         use eon_workspace_protocol::current::{Column, Pane};
 
         let pane = |id: &str| Pane {
+            stopped_reason: None,
             label: id.into(),
             pinned_name: None,
             tag: None,
@@ -1109,6 +1110,7 @@ mod tests {
             expanded: ids[0].into(),
         };
         let tab = |columns, selected: &str| Tab {
+            inert: false,
             id: "t1".into(),
             directory: b"/".to_vec(),
             pending: false,
@@ -1690,6 +1692,8 @@ mod tests {
         // Dispatch tries the popup first, and the fixed Alt+W no longer resolves.
         let entries = vec![popup("closer", ALT, "KeyW")];
         let snapshot = Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -1715,6 +1719,7 @@ mod tests {
             },
             entries: entries.clone(),
             tabs: vec![Tab {
+                inert: false,
                 id: "t1".into(),
                 directory: b"/".to_vec(),
                 pending: false,
@@ -1846,6 +1851,8 @@ mod tests {
 
     fn tabs_snapshot(ids: &[&str], active: &str) -> Snapshot {
         Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -1865,6 +1872,7 @@ mod tests {
             tabs: ids
                 .iter()
                 .map(|id| Tab {
+                    inert: false,
                     id: (*id).into(),
                     directory: b"/".to_vec(),
                     pending: false,

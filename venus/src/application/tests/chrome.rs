@@ -8,6 +8,7 @@ fn sidebar_wheel_routes_only_the_visible_card() {
     let mut snapshot = quit_snapshot();
     snapshot.sidebar = Sidebar::Open;
     let pane = Pane {
+        stopped_reason: None,
         id: "p1".into(),
         label: "p1".into(),
         pinned_name: None,
@@ -28,6 +29,7 @@ fn sidebar_wheel_routes_only_the_visible_card() {
         })
         .collect();
     snapshot.tabs = vec![Tab {
+        inert: false,
         id: "t1".into(),
         directory: b"/work".to_vec(),
         pending: false,
@@ -129,6 +131,7 @@ fn close_prompt_asks_for_a_final_close() {
     use orbit_protocol::session::Modifiers;
 
     let pane = |id: &str| Pane {
+        stopped_reason: None,
         label: id.into(),
         pinned_name: None,
         tag: None,
@@ -139,6 +142,7 @@ fn close_prompt_asks_for_a_final_close() {
         attention: None,
     };
     let tab = |id: &str, panes: &[&str]| Tab {
+        inert: false,
         id: id.into(),
         directory: b"/tmp".to_vec(),
         pending: false,
@@ -154,6 +158,8 @@ fn close_prompt_asks_for_a_final_close() {
         attention_rollup: None,
     };
     let snapshot = |tabs: Vec<Tab>| Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -342,6 +348,7 @@ fn close_prompt_asks_for_a_final_close() {
 #[test]
 fn zoom_names_the_tab_panes_columns_and_selected_pane() {
     let pane = |id: &str| Pane {
+        stopped_reason: None,
         label: id.into(),
         pinned_name: None,
         tag: None,
@@ -356,6 +363,7 @@ fn zoom_names_the_tab_panes_columns_and_selected_pane() {
         expanded: panes[0].into(),
     };
     let tab = |id: &str, selected: &str, columns| Tab {
+        inert: false,
         pending: false,
         selected_popup: None,
         popups: Vec::new(),
@@ -366,6 +374,8 @@ fn zoom_names_the_tab_panes_columns_and_selected_pane() {
         attention_rollup: None,
     };
     let snapshot = |active: &str, tabs: Vec<Tab>| Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -674,6 +684,7 @@ fn heading_hide_sends_the_cli_actions() {
     let mut snapshot = quit_snapshot();
     snapshot.tabs = vec![
         Tab {
+            inert: false,
             pending: false,
             selected_popup: None,
             popups: Vec::new(),
@@ -684,6 +695,7 @@ fn heading_hide_sends_the_cli_actions() {
             columns: Vec::new(),
         },
         Tab {
+            inert: false,
             pending: false,
             selected_popup: None,
             popups: Vec::new(),
@@ -732,6 +744,7 @@ fn heading_hide_sends_the_cli_actions() {
 pub(in crate::application) fn stack_snapshot(columns: &[&[&str]]) -> Snapshot {
     let mut snapshot = quit_snapshot();
     snapshot.tabs = vec![Tab {
+        inert: false,
         pending: false,
         selected_popup: None,
         popups: Vec::new(),
@@ -745,6 +758,7 @@ pub(in crate::application) fn stack_snapshot(columns: &[&[&str]]) -> Snapshot {
                 panes: panes
                     .iter()
                     .map(|id| Pane {
+                        stopped_reason: None,
                         label: (*id).into(),
                         pinned_name: None,
                         tag: None,
@@ -869,6 +883,9 @@ fn activating_a_tab_returns_to_its_panes_only_when_it_is_already_shown() {
 pub(in crate::application) fn close_scope(pane: &str) -> CloseScope {
     use eon_workspace_protocol::current::{CloseTerminal, TargetId, TerminalTarget};
     CloseScope {
+        workspace: "s1".into(),
+        tab: Some("t1".into()),
+        stopped: vec![],
         conditional: false,
         required_ids: Vec::new(),
         generation: "g7".into(),
@@ -1030,6 +1047,7 @@ fn close_tab_focus_never_closes_a_tab_switched_in_from_outside() {
 fn held_popup_hide_never_dismisses_a_popup_shown_in_its_place() {
     let mut snapshot = quit_snapshot();
     snapshot.tabs = vec![Tab {
+        inert: false,
         pending: false,
         selected_popup: None,
         popups: Vec::new(),
@@ -1182,6 +1200,10 @@ fn sidebar_rows_take_f6_focus_step_by_arrow_and_follow_their_jump() {
     }
     show_test_popup(&mut snapshot);
     snapshot.tabs[1].popups.push(Popup {
+        stopped_reason: None,
+        catalog_missing: false,
+        launch_directory: None,
+        saved_label: None,
         id: "u1".into(),
         entry: "files".into(),
         session: "session-u1".into(),
@@ -1408,6 +1430,7 @@ fn queue_overflow_that_drops_a_jump_reply_releases_terminal_input() {
         flood(&mut rig, &[ans(earlier, true)]);
         rig.assert_pending();
         let fail = Failure {
+            checkpoint: None,
             code: "x".into(),
             detail: "g".into(),
         };
@@ -1446,6 +1469,7 @@ fn attention_inbox_jump_projects_focus_and_preserves_chrome_on_rejection() {
             assert!(!rig.row_focused());
         }
         let fail = eon_workspace_protocol::current::Failure {
+            checkpoint: None,
             code: "x".into(),
             detail: "g".into(),
         };
@@ -1483,6 +1507,8 @@ fn attention_inbox_jump_projects_focus_and_preserves_chrome_on_rejection() {
 #[test]
 fn eon_bar_controls_reuse_existing_actions_and_local_viewer() {
     let mut snapshot = Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -1500,6 +1526,7 @@ fn eon_bar_controls_reuse_existing_actions_and_local_viewer() {
         },
         entries: Vec::new(),
         tabs: vec![Tab {
+            inert: false,
             id: "t1".into(),
             directory: b"/tmp".to_vec(),
             pending: false,
@@ -1622,6 +1649,8 @@ pub(super) fn quit_snapshot() -> Snapshot {
     };
 
     Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -1941,6 +1970,7 @@ fn quit_progress_follows_workspace_events() {
         |snapshot: &Snapshot| WorkspaceEvent::Response(Response::Snapshot(snapshot.clone()));
     let failure = || {
         WorkspaceEvent::Response(Response::Failure(Failure {
+            checkpoint: None,
             code: "stop-incomplete".into(),
             detail: "window cleanup is incomplete; retry `eon window stop 00000007`".into(),
         }))
@@ -1999,6 +2029,7 @@ fn quit_progress_follows_workspace_events() {
     assert_eq!(quit.on_workspace(Some(&idle), &failure()), None);
     assert_eq!(quit.on_workspace(Some(&idle), &answered(6)), None);
     let no_attention = WorkspaceEvent::Response(Response::Failure(Failure {
+        checkpoint: None,
         code: "no-attention".into(),
         detail: "no agent needs attention".into(),
     }));
@@ -2065,6 +2096,7 @@ fn locked_stop_incomplete_names_the_window() {
         snapshot.running.as_mut().unwrap().this.window = window.map(String::from);
         app.handle_workspace(WorkspaceEvent::Response(Response::Snapshot(snapshot)));
         app.handle_workspace(WorkspaceEvent::Response(Response::Failure(Failure {
+            checkpoint: None,
             code: "stop-incomplete".into(),
             detail: format!("window cleanup is incomplete; retry `{supplied}`"),
         })));
@@ -2112,6 +2144,20 @@ fn a_stack_close_answer_is_the_confirm_before_its_ticket() {
             (Some((close_scope("p3"), consented)), None)
         );
     }
+    let mut stopped = close_scope("p3");
+    stopped.terminals.clear();
+    stopped.untracked.clear();
+    stopped.stopped.push("terminal-3".into());
+    assert_eq!(
+        run(
+            pending(false),
+            &[
+                WorkspaceEvent::Response(Response::Confirm(stopped.clone())),
+                answered(7)
+            ]
+        ),
+        (Some((stopped, false)), None)
+    );
     // The `Confirm` itself asks nothing: the ticket does.
     assert_eq!(run(pending(false), &[confirm("p3")]).0, None);
     // A slow notice between the request and its answer changes nothing.
@@ -2145,6 +2191,7 @@ fn a_stack_close_answer_is_the_confirm_before_its_ticket() {
 
     // A request answered by a snapshot or a failure asks nothing and is over.
     let failure = WorkspaceEvent::Response(Response::Failure(Failure {
+        checkpoint: None,
         code: "close-changed".into(),
         detail: "the column changed".into(),
     }));
@@ -2417,6 +2464,7 @@ fn a_stack_close_consent_repeats_exactly_what_was_listed() {
     assert_eq!(
         consent_of(&scope),
         CloseConsent {
+            stopped: vec![],
             workspace: "s1".into(),
             tab: Some("t1".into()),
             check_busy: false,

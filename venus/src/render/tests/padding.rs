@@ -250,6 +250,8 @@ fn padding_color_stays_in_pane_and_popup_shapes_in_both_frame_modes() {
         Tab,
     };
     let mut snapshot = Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -270,6 +272,7 @@ fn padding_color_stays_in_pane_and_popup_shapes_in_both_frame_modes() {
         }],
         active_tab: "t1".into(),
         tabs: vec![Tab {
+            inert: false,
             id: "t1".into(),
             directory: b"/tmp".to_vec(),
             pending: false,
@@ -279,6 +282,7 @@ fn padding_color_stays_in_pane_and_popup_shapes_in_both_frame_modes() {
                 .map(|col| Column {
                     panes: (0..2)
                         .map(|row| Pane {
+                            stopped_reason: None,
                             label: format!("p{col}-{row}"),
                             pinned_name: None,
                             tag: None,
@@ -293,6 +297,10 @@ fn padding_color_stays_in_pane_and_popup_shapes_in_both_frame_modes() {
                 })
                 .collect(),
             popups: vec![Popup {
+                stopped_reason: None,
+                catalog_missing: false,
+                launch_directory: None,
+                saved_label: None,
                 id: "u1".into(),
                 entry: "files".into(),
                 session: "files".into(),

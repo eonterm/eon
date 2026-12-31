@@ -1819,6 +1819,8 @@ mod tests {
 
     pub(super) fn quota_snapshot(quotas: &Quotas) -> Snapshot {
         let mut snapshot = Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             input_lock: crate::fixtures::input_lock(),
             input_locked: false,

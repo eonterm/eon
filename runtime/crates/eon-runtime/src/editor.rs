@@ -47,6 +47,7 @@ const SOCKET_DIRECTORY: &str = "ed";
 
 fn failure(code: &str, detail: impl Into<String>) -> Failure {
     Failure {
+        checkpoint: None,
         code: code.into(),
         detail: detail.into(),
     }

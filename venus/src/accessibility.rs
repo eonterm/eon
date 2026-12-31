@@ -1267,6 +1267,7 @@ pub(crate) mod tests {
 
     fn workspace_tab(id: &str, panes: &[&str], selected_pane: &str) -> Tab {
         Tab {
+            inert: false,
             pending: false,
             selected_popup: None,
             popups: Vec::new(),
@@ -1277,6 +1278,7 @@ pub(crate) mod tests {
                 panes: panes
                     .iter()
                     .map(|id| Pane {
+                        stopped_reason: None,
                         label: format!("{id}  unavailable"),
                         pinned_name: None,
                         tag: None,
@@ -1296,6 +1298,8 @@ pub(crate) mod tests {
     fn workspace_scene(active_tab: &str, tabs: Vec<Tab>) -> WorkspaceScene {
         WorkspaceScene::from_snapshot(
             &WorkspaceSnapshot {
+                checkpoint_failure: None,
+                recovery: None,
                 focus: None,
                 released_shortcuts: Default::default(),
                 input_locked: false,
@@ -1433,6 +1437,8 @@ pub(crate) mod tests {
                 for tab_count in [1, 10] {
                     for providers in 0..4 {
                         let snapshot = WorkspaceSnapshot {
+                            checkpoint_failure: None,
+                            recovery: None,
                             focus: None,
                             released_shortcuts: Default::default(),
                             input_locked: false,
@@ -1634,6 +1640,8 @@ pub(crate) mod tests {
         ] {
             let workspace = WorkspaceScene::from_snapshot_with_bar(
                 &WorkspaceSnapshot {
+                    checkpoint_failure: None,
+                    recovery: None,
                     focus: None,
                     released_shortcuts: Default::default(),
                     input_locked: false,
@@ -1718,6 +1726,8 @@ pub(crate) mod tests {
                             }]
                         };
                         let snapshot = WorkspaceSnapshot {
+                            checkpoint_failure: None,
+                            recovery: None,
                             focus: None,
                             released_shortcuts: Default::default(),
                             input_locked: false,
@@ -1917,6 +1927,8 @@ pub(crate) mod tests {
         );
         let metrics = CellMetrics::for_scale(1.25);
         let snapshot = WorkspaceSnapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -2145,6 +2157,8 @@ pub(crate) mod tests {
             }]
         };
         let snapshot = WorkspaceSnapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -2396,6 +2410,8 @@ pub(crate) mod tests {
 
         for (name, codex_quota, expected) in cases {
             let workspace_snapshot = WorkspaceSnapshot {
+                checkpoint_failure: None,
+                recovery: None,
                 focus: None,
                 released_shortcuts: Default::default(),
                 input_locked: false,
@@ -2646,6 +2662,8 @@ pub(crate) mod tests {
                     for scale in [1.0, 1.25, 2.0] {
                         let metrics = CellMetrics::for_scale(scale);
                         let snapshot = WorkspaceSnapshot {
+                            checkpoint_failure: None,
+                            recovery: None,
                             focus: None,
                             released_shortcuts: Default::default(),
                             input_locked: false,
@@ -2975,6 +2993,8 @@ pub(crate) mod tests {
         };
         let size = PhysicalSize::new(1400, 700);
         let mut workspace = WorkspaceSnapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -3871,6 +3891,8 @@ pub(crate) mod tests {
     fn workspace_accessibility_uses_visible_intersections() {
         let columns = 4;
         let workspace_snapshot = WorkspaceSnapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -4310,6 +4332,8 @@ pub(crate) mod tests {
         let size = PhysicalSize::new(800, 600);
         let metrics = CellMetrics::for_scale(1.0);
         let workspace = WorkspaceSnapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -4525,6 +4549,8 @@ pub(crate) mod tests {
         // A configured popup on Alt+Shift+T takes New tab's key, so its name drops the chord.
         let taken = WorkspaceScene::from_snapshot(
             &WorkspaceSnapshot {
+                checkpoint_failure: None,
+                recovery: None,
                 focus: None,
                 released_shortcuts: Default::default(),
                 input_locked: false,
@@ -4593,6 +4619,8 @@ pub(crate) mod tests {
             })
             .collect::<Vec<_>>();
         let snapshot = |names: &[Option<&str>], shown: &str| WorkspaceSnapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -4832,6 +4860,8 @@ pub(crate) mod tests {
     fn workspace_accessibility_order_matches_tabs_then_one_expanded_pane() {
         let workspace = WorkspaceScene::from_snapshot_with_bar(
             &WorkspaceSnapshot {
+                checkpoint_failure: None,
+                recovery: None,
                 focus: None,
                 released_shortcuts: Default::default(),
                 input_locked: false,
@@ -4853,6 +4883,7 @@ pub(crate) mod tests {
                 active_tab: "t1".into(),
                 tabs: vec![
                     Tab {
+                        inert: false,
                         pending: false,
                         selected_popup: None,
                         popups: Vec::new(),
@@ -4862,6 +4893,7 @@ pub(crate) mod tests {
                         columns: vec![eon_workspace_protocol::current::Column {
                             panes: vec![
                                 Pane {
+                                    stopped_reason: None,
                                     label: "p1  offline".into(),
                                     pinned_name: None,
                                     tag: None,
@@ -4872,6 +4904,7 @@ pub(crate) mod tests {
                                     attention: None,
                                 },
                                 Pane {
+                                    stopped_reason: None,
                                     label: "p2  Review · ../repo".into(),
                                     pinned_name: None,
                                     tag: None,
@@ -4887,6 +4920,7 @@ pub(crate) mod tests {
                         attention_rollup: None,
                     },
                     Tab {
+                        inert: false,
                         pending: false,
                         selected_popup: None,
                         popups: Vec::new(),
@@ -4895,6 +4929,7 @@ pub(crate) mod tests {
                         selected_pane: Some("p3".into()),
                         columns: vec![eon_workspace_protocol::current::Column {
                             panes: vec![Pane {
+                                stopped_reason: None,
                                 label: "p3".into(),
                                 pinned_name: None,
                                 tag: None,
@@ -4994,6 +5029,8 @@ pub(crate) mod tests {
     fn zoomed_tab_names_the_zoom_and_lists_only_its_pane() {
         let tab = workspace_tab("t1", &["p1", "p2", "p3"], "p2");
         let state = WorkspaceSnapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -5078,6 +5115,8 @@ pub(crate) mod tests {
 
     fn popup_snapshot() -> WorkspaceSnapshot {
         WorkspaceSnapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -5110,6 +5149,7 @@ pub(crate) mod tests {
                 }),
             }],
             tabs: vec![Tab {
+                inert: false,
                 id: "t1".into(),
                 directory: b"/tmp/t1".to_vec(),
                 pending: true,
@@ -5117,6 +5157,10 @@ pub(crate) mod tests {
                 columns: Vec::new(),
                 selected_popup: Some("u1".into()),
                 popups: vec![Popup {
+                    stopped_reason: None,
+                    catalog_missing: false,
+                    launch_directory: None,
+                    saved_label: None,
                     id: "u1".into(),
                     entry: "files".into(),
                     session: "s1".into(),
@@ -5205,6 +5249,10 @@ pub(crate) mod tests {
                 shortcut: PopupKey::Unbound,
             });
             state.tabs[0].popups.push(Popup {
+                stopped_reason: None,
+                catalog_missing: false,
+                saved_label: None,
+                launch_directory: None,
                 id: "u2".into(),
                 entry: "git".into(),
                 session: "s2".into(),

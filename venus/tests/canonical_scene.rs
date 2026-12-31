@@ -165,6 +165,7 @@ fn scrollback_label_follows_only_current_authoritative_frames()
 fn eon_workspace_becomes_one_bounded_native_accordion() {
     let snapshot = workspace_snapshot(vec![
         Tab {
+            inert: false,
             pending: false,
             selected_popup: None,
             popups: Vec::new(),
@@ -174,6 +175,7 @@ fn eon_workspace_becomes_one_bounded_native_accordion() {
             columns: vec![eon_workspace_protocol::current::Column {
                 panes: vec![
                     Pane {
+                        stopped_reason: None,
                         label: "pane-1".into(),
                         pinned_name: None,
                         tag: None,
@@ -184,6 +186,7 @@ fn eon_workspace_becomes_one_bounded_native_accordion() {
                         attention: None,
                     },
                     Pane {
+                        stopped_reason: None,
                         label: "pane-2".into(),
                         pinned_name: None,
                         tag: None,
@@ -199,6 +202,7 @@ fn eon_workspace_becomes_one_bounded_native_accordion() {
             attention_rollup: None,
         },
         Tab {
+            inert: false,
             pending: false,
             selected_popup: None,
             popups: Vec::new(),
@@ -207,6 +211,7 @@ fn eon_workspace_becomes_one_bounded_native_accordion() {
             selected_pane: Some("pane-3".into()),
             columns: vec![eon_workspace_protocol::current::Column {
                 panes: vec![Pane {
+                    stopped_reason: None,
                     label: "pane-3".into(),
                     pinned_name: None,
                     tag: None,
@@ -304,6 +309,7 @@ fn eon_workspace_becomes_one_bounded_native_accordion() {
 
     let mut fitting_snapshot = snapshot.clone();
     fitting_snapshot.tabs[0].columns[0].panes.push(Pane {
+        stopped_reason: None,
         label: "pane-4".into(),
         pinned_name: None,
         tag: None,
@@ -332,6 +338,7 @@ fn eon_workspace_becomes_one_bounded_native_accordion() {
     let mut overflow_snapshot = fitting_snapshot;
     for number in 5..=32 {
         overflow_snapshot.tabs[0].columns[0].panes.push(Pane {
+            stopped_reason: None,
             label: format!("pane-{number}"),
             pinned_name: None,
             tag: None,
@@ -1247,6 +1254,7 @@ fn apply_wire(
 #[test]
 fn columns_sit_side_by_side_and_zoom_only_the_selected_pane() {
     let snapshot = workspace_snapshot(vec![Tab {
+        inert: false,
         pending: false,
         selected_popup: None,
         popups: Vec::new(),
@@ -1530,6 +1538,10 @@ fn columns_sit_side_by_side_and_zoom_only_the_selected_pane() {
     popup.tabs[0]
         .popups
         .push(eon_workspace_protocol::current::Popup {
+            stopped_reason: None,
+            catalog_missing: false,
+            launch_directory: None,
+            saved_label: None,
             id: "u1".into(),
             entry: "git".into(),
             session: "session-git".into(),

@@ -308,9 +308,11 @@ impl WorkspaceSet {
                 tabs.push(restore_tab(tab, extra, &runtime, &catalog)?);
             }
             workspaces.push(Workspace {
+                recovered: Default::default(),
                 id: session.id.clone(),
                 persistent_id: session.persistent_id.clone(),
                 registration_error: extra.registration_error.as_ref().map(|error| Failure {
+                    checkpoint: None,
                     code: error.code.clone(),
                     detail: error.detail.clone(),
                 }),
@@ -335,6 +337,7 @@ impl WorkspaceSet {
         ids.next_popup = counter(allocator.next_popup)?;
         ids.first_reserved = allocator.first_reserved;
         Ok(Self {
+            recovery: None,
             registry,
             shown: index(&core.sessions, core.shown_session.as_deref(), |session| {
                 &session.id

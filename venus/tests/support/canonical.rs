@@ -8,6 +8,7 @@ use orbit_protocol::{
 
 pub(crate) fn pane(id: &str) -> wire::Pane {
     wire::Pane {
+        stopped_reason: None,
         label: id.into(),
         pinned_name: None,
         tag: None,
@@ -28,6 +29,8 @@ pub(crate) fn column(id: &str) -> wire::Column {
 
 pub(crate) fn workspace_snapshot(tabs: Vec<wire::Tab>) -> wire::Snapshot {
     wire::Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -70,6 +73,7 @@ pub(crate) fn workspace_snapshot(tabs: Vec<wire::Tab>) -> wire::Snapshot {
 }
 pub(crate) fn popup_snapshot() -> wire::Snapshot {
     let mut snapshot = workspace_snapshot(vec![wire::Tab {
+        inert: false,
         id: "t1".into(),
         directory: b"/work".to_vec(),
         pending: false,
@@ -77,6 +81,10 @@ pub(crate) fn popup_snapshot() -> wire::Snapshot {
         selected_popup: Some("u1".into()),
         columns: Vec::new(),
         popups: vec![wire::Popup {
+            stopped_reason: None,
+            catalog_missing: false,
+            launch_directory: None,
+            saved_label: None,
             id: "u1".into(),
             entry: "agent".into(),
             session: "s1".into(),

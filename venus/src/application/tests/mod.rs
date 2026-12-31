@@ -25,6 +25,8 @@ pub(super) fn busy_window_snapshot(endpoint: Vec<u8>) -> Snapshot {
         TerminalTarget, WindowEntry, WindowState,
     };
     workspace::Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -50,6 +52,7 @@ pub(super) fn busy_window_snapshot(endpoint: Vec<u8>) -> Snapshot {
         },
         entries: vec![],
         tabs: vec![Tab {
+            inert: false,
             id: "t1".into(),
             directory: b"/tmp".to_vec(),
             pending: false,
@@ -57,6 +60,7 @@ pub(super) fn busy_window_snapshot(endpoint: Vec<u8>) -> Snapshot {
             selected_popup: None,
             columns: vec![workspace::Column {
                 panes: vec![Pane {
+                    stopped_reason: None,
                     label: "p1".into(),
                     pinned_name: None,
                     tag: None,
@@ -155,6 +159,10 @@ pub(super) fn show_test_popup(snapshot: &mut Snapshot) {
         },
     ];
     snapshot.tabs[0].popups = vec![Popup {
+        stopped_reason: None,
+        catalog_missing: false,
+        launch_directory: None,
+        saved_label: None,
         id: "u1".into(),
         entry: "files".into(),
         session: "popup-session".into(),

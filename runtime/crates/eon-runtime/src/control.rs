@@ -117,6 +117,10 @@ pub(super) enum ControlResponse {
 /// What a control client sent: the Reserved Stop of a generation, or a
 /// versioned request.
 #[derive(Debug, PartialEq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "bounded decoded request stays inline in its single control client"
+)]
 pub(super) enum Incoming {
     Stop(String),
     Request(Request),
@@ -483,6 +487,8 @@ fn send_stop_until(
         )
     })?;
     write_until(&mut stream, &request, deadline)?;
+    #[cfg(test)]
+    record_stop_frame(&request);
     let mut reply = vec![0; stop::HEADER_BYTES];
     read_header(&mut stream, &mut reply, deadline, Instant::now)?;
     let invalid = |error: stop::Error| {
@@ -514,7 +520,22 @@ fn send_stop_until(
     let body = &mut reply[stop::HEADER_BYTES..];
     read_exact_before(&mut stream, body, deadline, Instant::now)
         .map_err(|e| io_endpoint_failure(e, "cannot read Eon action result", false))?;
+    #[cfg(test)]
+    record_stop_frame(&reply);
     stop::decode_reply(&reply).map_err(invalid)
+}
+
+#[cfg(test)]
+fn record_stop_frame(bytes: &[u8]) {
+    if let Some(path) = std::env::var_os("EON_TEST_STOP_WIRE_TRACE") {
+        fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(path)
+            .unwrap()
+            .write_all(bytes)
+            .unwrap();
+    }
 }
 
 fn write_until(
@@ -882,6 +903,16 @@ impl PendingReplies {
         queue.len()
     }
 
+    pub(super) fn admit_client(&self, client: Client) -> Option<Client> {
+        if let Ok(Incoming::Request(req)) = &client.incoming
+            && self.is_saturated(&client.key())
+        {
+            send_overloaded(client.stream, is_lifecycle(&req.action), Instant::now());
+            return None;
+        }
+        Some(client)
+    }
+
     fn is_saturated(&self, key: &ClientKey) -> bool {
         let mut q = self.0.lock().unwrap_or_else(|e| e.into_inner());
         flush_queue(&mut q);
@@ -1040,7 +1071,7 @@ impl ControlListener {
             Ok((stream, _)) => {
                 super::diagnostics::bench_trace("accept", "");
                 Ok(read_client(stream).map_or(Accepted::Replied, |client| {
-                    serve_client(client, dispatch, Some(&self.1))
+                    self.serve_client(client, dispatch)
                 }))
             }
             // A client that disconnected before accept ends nothing.
@@ -1064,7 +1095,10 @@ impl ControlListener {
         client: Client,
         dispatch: impl FnOnce(Incoming, Option<(libc::pid_t, libc::uid_t)>) -> D,
     ) -> Accepted {
-        serve_client(client, dispatch, Some(&self.1))
+        match self.1.admit_client(client) {
+            Some(client) => dispatch_client(client, dispatch, Some(&self.1)),
+            None => Accepted::Replied,
+        }
     }
 
     /// Waits up to `cap` for a client while draining queued replies, returning
@@ -1087,7 +1121,7 @@ fn handle_client<D: Into<Dispatched>>(
     dispatch: impl FnOnce(Incoming, Option<(libc::pid_t, libc::uid_t)>) -> D,
 ) -> Accepted {
     read_client(stream).map_or(Accepted::Replied, |client| {
-        serve_client(client, dispatch, None)
+        dispatch_client(client, dispatch, None)
     })
 }
 
@@ -1108,17 +1142,13 @@ fn send_overloaded(mut stream: UnixStream, lifecycle: bool, now: Instant) {
     }
 }
 
-pub(super) fn serve_client<D: Into<Dispatched>>(
+pub(super) fn dispatch_client<D: Into<Dispatched>>(
     client: Client,
     dispatch: impl FnOnce(Incoming, Option<(libc::pid_t, libc::uid_t)>) -> D,
     pending: Option<&PendingReplies>,
 ) -> Accepted {
     let key = client.key();
     let dispatched = match client.incoming {
-        Ok(Incoming::Request(req)) if pending.is_some_and(|p| p.is_saturated(&key)) => {
-            send_overloaded(client.stream, is_lifecycle(&req.action), Instant::now());
-            return Accepted::Replied;
-        }
         Ok(incoming) => dispatch(incoming, client.peer).into(),
         Err(unread) => unread,
     };
@@ -1503,6 +1533,7 @@ pub(super) fn failure(code: impl Into<String>, detail: impl Into<String>) -> Fai
         detail = "unspecified Eon session failure".into();
     }
     Failure {
+        checkpoint: None,
         code: code.into(),
         detail,
     }
@@ -2225,6 +2256,17 @@ pub(super) mod tests {
                 peer
             })
             .collect()
+    }
+
+    impl ControlListener {
+        pub(crate) fn stall_test_client(&self, caller: &str, until: Instant) -> Vec<UnixStream> {
+            seed(
+                &mut self.1.0.lock().unwrap(),
+                (super::MAX_CLIENT_REPLIES, 64, true),
+                until,
+                &|_| super::ClientKey::Caller(caller.into()),
+            )
+        }
     }
 
     #[test]

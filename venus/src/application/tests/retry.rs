@@ -710,6 +710,7 @@ fn deliberate_popup_close_defers_orbit_loss_without_hiding_failures() {
         };
         let kept = answer(0, true, Some((shown.workspace.clone(), target.clone())));
         let refused = Response(WorkspaceResponse::Failure(Failure {
+            checkpoint: None,
             code: "refused".into(),
             detail: "busy".into(),
         }));

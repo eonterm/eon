@@ -63,7 +63,7 @@ impl<T: Clone + Debug + PartialEq> Codec<T> {
     fn round_trips(&self, value: &T, bytes: &[u8]) -> Law {
         prop_assert_eq!((self.decode)(bytes), Ok(value.clone()));
         prop_assert_eq!((self.len)(bytes), Ok(bytes.len()));
-        prop_assert_eq!(&bytes[..6], b"EONW\x35\x00");
+        prop_assert_eq!(&bytes[..6], b"EONW\x36\x00");
         prop_assert_eq!(stop::version(bytes), Some(VERSION));
         prop_assert!(!stop::is_reserved(bytes));
         Ok(())
@@ -127,6 +127,7 @@ impl<T: Clone + Debug + PartialEq> Codec<T> {
 fn responses() -> (Vec<Response>, Vec<LifecycleResponse>) {
     let pane = || terminal_target(TargetId::Pane("p2".into()), "terminal-2");
     let failure = Failure {
+        checkpoint: None,
         code: "busy".into(),
         detail: "no".into(),
     };
@@ -272,6 +273,7 @@ fn action() -> impl Strategy<Value = Action> {
         select(vec![CloseEnd::Column, CloseEnd::Session, CloseEnd::Window]),
     )
         .prop_map(|(generation, runs, end)| CloseConsent {
+            stopped: vec![],
             workspace: "s1".into(),
             tab: Some("t1".into()),
             check_busy: false,

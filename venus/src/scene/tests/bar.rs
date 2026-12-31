@@ -1352,6 +1352,8 @@ fn eon_bar_keeps_tabs_controls_and_drag_hits_disjoint_under_pressure() {
     use eon_workspace_protocol::current::{Pane, PopupGeometry, Tab};
 
     let snapshot = Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -1378,6 +1380,7 @@ fn eon_bar_keeps_tabs_controls_and_drag_hits_disjoint_under_pressure() {
         entries: Vec::new(),
         tabs: (1..=3)
             .map(|index| Tab {
+                inert: false,
                 id: format!("t{index}"),
                 directory: format!("/tmp/tab-{index}").into_bytes(),
                 pending: false,
@@ -1385,6 +1388,7 @@ fn eon_bar_keeps_tabs_controls_and_drag_hits_disjoint_under_pressure() {
                 selected_popup: None,
                 columns: vec![eon_workspace_protocol::current::Column {
                     panes: vec![Pane {
+                        stopped_reason: None,
                         label: format!("p{index}"),
                         pinned_name: None,
                         tag: None,
@@ -1620,6 +1624,8 @@ fn attention_badges_mark_tab_corners_without_moving_tabs() {
         &[Some((State::Working, true))],
     ];
     let mut snapshot = Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -1648,6 +1654,7 @@ fn attention_badges_mark_tab_corners_without_moving_tabs() {
             .iter()
             .enumerate()
             .map(|(index, panes)| Tab {
+                inert: false,
                 id: format!("t{}", index + 1),
                 directory: format!("/tmp/tab-{}", index + 1).into_bytes(),
                 pending: false,
@@ -1658,6 +1665,7 @@ fn attention_badges_mark_tab_corners_without_moving_tabs() {
                         .iter()
                         .enumerate()
                         .map(|(pane, state)| Pane {
+                            stopped_reason: None,
                             label: format!("p{index}-{pane}"),
                             pinned_name: None,
                             tag: None,
@@ -2251,6 +2259,8 @@ fn cpu_and_ram_chips_colour_under_load_and_say_so() {
     // The scene carries each reading's load to its chip, and the words to hover and accessibility.
     let pressed = ram(91, levels);
     let snapshot = Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -2276,6 +2286,7 @@ fn cpu_and_ram_chips_colour_under_load_and_say_so() {
         },
         entries: Vec::new(),
         tabs: vec![Tab {
+            inert: false,
             id: "t1".into(),
             directory: b"/tmp".to_vec(),
             pending: false,
@@ -2283,6 +2294,7 @@ fn cpu_and_ram_chips_colour_under_load_and_say_so() {
             selected_popup: None,
             columns: vec![eon_workspace_protocol::current::Column {
                 panes: vec![Pane {
+                    stopped_reason: None,
                     label: "p1".into(),
                     pinned_name: None,
                     tag: None,
@@ -2432,6 +2444,8 @@ fn disk_chip_shows_filesystem_use_and_colours_only_when_filling_up() {
     assert_eq!(disk(70, configured).load, Load::Critical);
 
     let snapshot = Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -2457,6 +2471,7 @@ fn disk_chip_shows_filesystem_use_and_colours_only_when_filling_up() {
         },
         entries: Vec::new(),
         tabs: vec![Tab {
+            inert: false,
             id: "t1".into(),
             directory: b"/tmp".to_vec(),
             pending: false,
@@ -2464,6 +2479,7 @@ fn disk_chip_shows_filesystem_use_and_colours_only_when_filling_up() {
             selected_popup: None,
             columns: vec![eon_workspace_protocol::current::Column {
                 panes: vec![Pane {
+                    stopped_reason: None,
                     label: "p1".into(),
                     pinned_name: None,
                     tag: None,
@@ -2537,6 +2553,7 @@ fn disk_chip_shows_filesystem_use_and_colours_only_when_filling_up() {
 fn eon_icon_leads_the_bar_and_survives_tab_overflow() {
     use eon_workspace_protocol::current::{Pane, PopupGeometry, Tab};
     let tab = |id: String| Tab {
+        inert: false,
         id: id.clone(),
         directory: b"/tmp".to_vec(),
         pending: false,
@@ -2544,6 +2561,7 @@ fn eon_icon_leads_the_bar_and_survives_tab_overflow() {
         selected_popup: None,
         columns: vec![eon_workspace_protocol::current::Column {
             panes: vec![Pane {
+                stopped_reason: None,
                 label: id.clone(),
                 pinned_name: None,
                 tag: None,
@@ -2566,6 +2584,8 @@ fn eon_icon_leads_the_bar_and_survives_tab_overflow() {
         let metrics = CellMetrics::for_scale(scale);
         for (workspaces, tab_count) in [(1, 1), (2, 1), (1, 12), (2, 12)] {
             let snapshot = Snapshot {
+                checkpoint_failure: None,
+                recovery: None,
                 focus: None,
                 released_shortcuts: Default::default(),
                 input_locked: false,
@@ -2811,6 +2831,8 @@ fn live_items_never_show_or_hide_the_icon_or_move_the_tabs() {
         ClaudeQuota, ClaudeQuotaState, CodexQuota, Pane, PopupGeometry, Tab,
     };
     let snapshot = Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -2828,6 +2850,7 @@ fn live_items_never_show_or_hide_the_icon_or_move_the_tabs() {
         },
         entries: Vec::new(),
         tabs: vec![Tab {
+            inert: false,
             id: "t1".into(),
             directory: b"/tmp".to_vec(),
             pending: false,
@@ -2835,6 +2858,7 @@ fn live_items_never_show_or_hide_the_icon_or_move_the_tabs() {
             selected_popup: None,
             columns: vec![eon_workspace_protocol::current::Column {
                 panes: vec![Pane {
+                    stopped_reason: None,
                     label: "p1".into(),
                     pinned_name: None,
                     tag: None,
@@ -3022,6 +3046,8 @@ fn quota_facts_do_not_hide_the_window_menu() {
         ClaudeQuota, ClaudeQuotaState, CodexQuota, Pane, PopupGeometry, Tab,
     };
     let snapshot = Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -3039,6 +3065,7 @@ fn quota_facts_do_not_hide_the_window_menu() {
         },
         entries: Vec::new(),
         tabs: vec![Tab {
+            inert: false,
             id: "t1".into(),
             directory: b"/tmp".to_vec(),
             pending: false,
@@ -3046,6 +3073,7 @@ fn quota_facts_do_not_hide_the_window_menu() {
             selected_popup: None,
             columns: vec![eon_workspace_protocol::current::Column {
                 panes: vec![Pane {
+                    stopped_reason: None,
                     label: "p1".into(),
                     pinned_name: None,
                     tag: None,
@@ -3175,6 +3203,7 @@ fn a_full_bar_with_room_shows_the_icon() {
     // showed no icon: workspace 1 of 2, Codex's weekly window, Claude's weekly and Fable
     // windows, every reading and the version.
     let tab = |index: usize, directory: &str| Tab {
+        inert: false,
         id: format!("t{index}"),
         directory: directory.as_bytes().to_vec(),
         pending: false,
@@ -3182,6 +3211,7 @@ fn a_full_bar_with_room_shows_the_icon() {
         selected_popup: None,
         columns: vec![eon_workspace_protocol::current::Column {
             panes: vec![Pane {
+                stopped_reason: None,
                 label: format!("p{index}"),
                 pinned_name: None,
                 tag: None,
@@ -3250,6 +3280,8 @@ fn a_full_bar_with_room_shows_the_icon() {
         ],
     ] {
         let snapshot = Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -3313,6 +3345,8 @@ fn a_full_bar_with_room_shows_the_icon() {
 pub(crate) fn one_pane_snapshot() -> Snapshot {
     use eon_workspace_protocol::current::{Pane, PopupGeometry, Tab};
     Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -3330,6 +3364,7 @@ pub(crate) fn one_pane_snapshot() -> Snapshot {
         },
         entries: Vec::new(),
         tabs: vec![Tab {
+            inert: false,
             id: "t1".into(),
             directory: b"/tmp".to_vec(),
             pending: false,
@@ -3337,6 +3372,7 @@ pub(crate) fn one_pane_snapshot() -> Snapshot {
             selected_popup: None,
             columns: vec![eon_workspace_protocol::current::Column {
                 panes: vec![Pane {
+                    stopped_reason: None,
                     label: "p1".into(),
                     pinned_name: None,
                     tag: None,
@@ -3579,6 +3615,8 @@ fn hint_keycap_hover_hits_its_group() {
 fn quota_text_width_does_not_hide_the_menu() {
     use eon_workspace_protocol::current::{CodexQuota, Pane, PopupGeometry, Tab};
     let snapshot = Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -3596,6 +3634,7 @@ fn quota_text_width_does_not_hide_the_menu() {
         },
         entries: Vec::new(),
         tabs: vec![Tab {
+            inert: false,
             id: "t1".into(),
             directory: b"/tmp".to_vec(),
             pending: false,
@@ -3603,6 +3642,7 @@ fn quota_text_width_does_not_hide_the_menu() {
             selected_popup: None,
             columns: vec![eon_workspace_protocol::current::Column {
                 panes: vec![Pane {
+                    stopped_reason: None,
                     label: "p1".into(),
                     pinned_name: None,
                     tag: None,
@@ -3724,6 +3764,8 @@ fn quota_window_widgets_filter_order_and_reserve_only_selected_windows() {
         ClaudeQuota, ClaudeQuotaState, CodexQuota, Pane, PopupGeometry, Tab,
     };
     let mut snapshot = Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -3741,6 +3783,7 @@ fn quota_window_widgets_filter_order_and_reserve_only_selected_windows() {
         },
         entries: Vec::new(),
         tabs: vec![Tab {
+            inert: false,
             id: "t1".into(),
             directory: b"/tmp".to_vec(),
             pending: false,
@@ -3748,6 +3791,7 @@ fn quota_window_widgets_filter_order_and_reserve_only_selected_windows() {
             selected_popup: None,
             columns: vec![eon_workspace_protocol::current::Column {
                 panes: vec![Pane {
+                    stopped_reason: None,
                     label: "p1".into(),
                     pinned_name: None,
                     tag: None,

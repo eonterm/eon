@@ -829,6 +829,7 @@ fn ambiguous_window(argument: &str, windows: &[String]) -> Failure {
 /// its whole detail past EONW's detail limit.
 fn cli_failure(code: &str, detail: String) -> Failure {
     Failure {
+        checkpoint: None,
         code: code.into(),
         detail,
     }
@@ -972,6 +973,7 @@ pub(super) fn quit(inputs: &Inputs, json: bool, arguments: &[OsString]) -> Resul
                 // This CLI inventory is not an EONW message; retain every candidate.
                 Ok(report_failure(
                     &Failure {
+                        checkpoint: None,
                         code: "ambiguous-window".into(),
                         detail,
                     },

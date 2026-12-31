@@ -148,11 +148,12 @@ CLI is their front end, and the Sessions picker (`eon-sessions`,
 Alt+Shift+S) and the Commands session entries run that CLI as the popup's
 caller.
 `RenamePane` targets an explicit pane in that addressed workspace.
-Runtime's independent read-only ORBS observers cover every pane, including
-background tabs and hidden sessions. They supply title/directory display data;
+Runtime's independent read-only ORBS observers cover live panes, including
+those in background tabs and hidden sessions. A stopped placeholder has no
+process to observe. The live observers supply title/directory display data;
 Runtime combines it with its pane pin and launch-directory context into `label`.
 The pin is separate from terminal title and attention, follows the pane object,
-and is absent after supervisor recovery. Venus consumes the label without a
+and returns with that object on exact checkpoint recovery. Venus consumes the label without a
 second metadata observer or naming policy.
 
 The current EONW version is the Eon source boundary. The CLI and codec share one
@@ -375,7 +376,8 @@ retains its registration.
 
 A window's `sN` maps explicitly to its persistent ID. The registry stores no
 membership, layout, PID or liveness. Reconnecting to the same supervisor keeps
-its mapping. Merged recovery after a restart stays usable by its local handle
+its mapping. Checkpoint recovery looks up the original registered IDs. Extras share a
+fresh Recovered member. This member stays usable by its local handle
 while registration is pending or failed: `persistent_id` is null and
 `registration_error` carries any failure. Confirmation assigns a fresh ID to
 the same member and emits `session-registered`; failure emits

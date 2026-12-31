@@ -42,6 +42,7 @@ fn panel_heading_samples(
                     expanded: format!("p{column}-0"),
                     panes: (0..count)
                         .map(|pane| Pane {
+                            stopped_reason: None,
                             id: format!("p{column}-{pane}"),
                             label: format!("p{column}-{pane} gyp"),
                             session: format!("s{column}-{pane}"),
@@ -679,6 +680,8 @@ pub(super) fn popup_title_snapshot(
         Popup, PopupEntry, PopupGeometry, PopupKey, Sidebar, Snapshot, Tab,
     };
     Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -699,6 +702,7 @@ pub(super) fn popup_title_snapshot(
         }],
         active_tab: "t1".into(),
         tabs: vec![Tab {
+            inert: false,
             id: "t1".into(),
             directory: b"/tmp".to_vec(),
             pending: false,
@@ -706,6 +710,10 @@ pub(super) fn popup_title_snapshot(
             selected_popup: Some("u1".into()),
             columns: vec![],
             popups: vec![Popup {
+                stopped_reason: None,
+                catalog_missing: false,
+                launch_directory: None,
+                saved_label: None,
                 id: "u1".into(),
                 entry: "agent".into(),
                 session: "popup".into(),
@@ -761,6 +769,7 @@ fn scrolled_terminals_paint_below_the_stack_band() {
     tab.columns = vec![Column {
         panes: (0..30)
             .map(|pane| Pane {
+                stopped_reason: None,
                 id: format!("p{pane}"),
                 label: format!("p{pane}  Codex"),
                 session: format!("s{pane}"),
@@ -821,6 +830,7 @@ fn every_column_card_carries_a_stack_tab_one_card_gap_below_the_bar() {
                     .map(|column| Column {
                         panes: (0..panes)
                             .map(|pane| Pane {
+                                stopped_reason: None,
                                 id: id(column, pane),
                                 label: format!("{}  Codex", id(column, pane)),
                                 session: format!("s{column}-{pane}"),
@@ -1815,6 +1825,8 @@ fn selected_pane_outline_uses_scaled_widths_without_overlap_or_gaps() {
                             }
                         };
                         let snapshot = Snapshot {
+                            checkpoint_failure: None,
+                            recovery: None,
                             focus: None,
                             released_shortcuts: Default::default(),
                             input_locked: false,
@@ -1835,6 +1847,7 @@ fn selected_pane_outline_uses_scaled_widths_without_overlap_or_gaps() {
                             }],
                             active_tab: "t1".into(),
                             tabs: vec![Tab {
+                                inert: false,
                                 id: "t1".into(),
                                 directory: b"/tmp".to_vec(),
                                 pending: false,
@@ -1847,6 +1860,7 @@ fn selected_pane_outline_uses_scaled_widths_without_overlap_or_gaps() {
                                     .map(|column| Column {
                                         panes: (0..pane_count)
                                             .map(|pane| Pane {
+                                                stopped_reason: None,
                                                 label: (pane_id(column, pane)).to_string(),
                                                 pinned_name: None,
                                                 tag: None,
@@ -2387,6 +2401,8 @@ fn retained_resize_keeps_strokes_clear_of_displayed_rows() {
     let metrics = CellMetrics::for_scale(1.0);
     for (pane_count, expanded) in [(4, 1), (4, 4), (4, 2), (1, 1)] {
         let snapshot = Snapshot {
+            checkpoint_failure: None,
+            recovery: None,
             focus: None,
             released_shortcuts: Default::default(),
             input_locked: false,
@@ -2407,6 +2423,7 @@ fn retained_resize_keeps_strokes_clear_of_displayed_rows() {
             }],
             active_tab: "t1".into(),
             tabs: vec![Tab {
+                inert: false,
                 id: "t1".into(),
                 directory: b"/tmp".to_vec(),
                 pending: false,
@@ -2415,6 +2432,7 @@ fn retained_resize_keeps_strokes_clear_of_displayed_rows() {
                 columns: vec![Column {
                     panes: (1..=pane_count)
                         .map(|n| Pane {
+                            stopped_reason: None,
                             label: format!("p{n}"),
                             pinned_name: None,
                             tag: None,
@@ -2591,6 +2609,10 @@ fn retained_resize_keeps_strokes_clear_of_displayed_rows() {
             ),
         }];
         snapshot.tabs[0].popups = vec![eon_workspace_protocol::current::Popup {
+            stopped_reason: None,
+            catalog_missing: false,
+            launch_directory: None,
+            saved_label: None,
             id: "u1".into(),
             entry: "agent".into(),
             session: "s-popup".into(),
@@ -2702,6 +2724,8 @@ fn shared_bottom_preserves_grid_and_bounds_short_scene_paint() {
                 for column_count in [1, 2] {
                     for (pane_count, expanded) in [(1, 1), (4, 1), (4, 2), (4, 4)] {
                         let snapshot = Snapshot {
+                            checkpoint_failure: None,
+                            recovery: None,
                             focus: None,
                             released_shortcuts: Default::default(),
                             input_locked: false,
@@ -2722,6 +2746,7 @@ fn shared_bottom_preserves_grid_and_bounds_short_scene_paint() {
                             }],
                             active_tab: "t1".into(),
                             tabs: vec![Tab {
+                                inert: false,
                                 id: "t1".into(),
                                 directory: b"/tmp".to_vec(),
                                 pending: false,
@@ -2733,6 +2758,7 @@ fn shared_bottom_preserves_grid_and_bounds_short_scene_paint() {
                                         Column {
                                             panes: (1..=if column == 0 { pane_count } else { 1 })
                                                 .map(|n| Pane {
+                                                    stopped_reason: None,
                                                     label: format!("{prefix}{n}"),
                                                     pinned_name: None,
                                                     tag: None,
@@ -3425,6 +3451,7 @@ fn terminal_paint_stays_inside_rounded_fill_during_cursor_handoff() {
     use eon_workspace_protocol::current::{Column, Pane, PopupGeometry, Sidebar, Snapshot, Tab};
 
     let pane = |column, index| Pane {
+        stopped_reason: None,
         label: format!("p{column}-{index}"),
         pinned_name: None,
         tag: None,
@@ -3435,6 +3462,8 @@ fn terminal_paint_stays_inside_rounded_fill_during_cursor_handoff() {
         attention: None,
     };
     let mut snapshot = Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -3455,6 +3484,7 @@ fn terminal_paint_stays_inside_rounded_fill_during_cursor_handoff() {
         }],
         active_tab: "t1".into(),
         tabs: vec![Tab {
+            inert: false,
             id: "t1".into(),
             directory: b"/tmp".to_vec(),
             pending: false,
@@ -3733,6 +3763,8 @@ fn card_backdrop_keeps_cards_like_the_agent_sidebar_at_terminal_opacity() {
                 for selected in [0, pane_count / 2, pane_count - 1] {
                     let pane_id = |column, pane| format!("p{column}-{pane}");
                     let mut snapshot = Snapshot {
+                        checkpoint_failure: None,
+                        recovery: None,
                         focus: None,
                         released_shortcuts: Default::default(),
                         input_locked: false,
@@ -3753,6 +3785,7 @@ fn card_backdrop_keeps_cards_like_the_agent_sidebar_at_terminal_opacity() {
                         }],
                         active_tab: "t1".into(),
                         tabs: vec![Tab {
+                            inert: false,
                             id: "t1".into(),
                             directory: b"/tmp".to_vec(),
                             pending: false,
@@ -3762,6 +3795,7 @@ fn card_backdrop_keeps_cards_like_the_agent_sidebar_at_terminal_opacity() {
                                 .map(|column| Column {
                                     panes: (0..pane_count)
                                         .map(|pane| Pane {
+                                            stopped_reason: None,
                                             label: (pane_id(column, pane)).to_string(),
                                             pinned_name: None,
                                             tag: None,
@@ -3777,6 +3811,10 @@ fn card_backdrop_keeps_cards_like_the_agent_sidebar_at_terminal_opacity() {
                                 })
                                 .collect(),
                             popups: vec![Popup {
+                                stopped_reason: None,
+                                catalog_missing: false,
+                                launch_directory: None,
+                                saved_label: None,
                                 id: "u1".into(),
                                 entry: "files".into(),
                                 session: "files".into(),
@@ -4304,6 +4342,7 @@ fn stack_tab_snapshot(
         .map(|column| Column {
             panes: (0..panes)
                 .map(|pane| Pane {
+                    stopped_reason: None,
                     id: id(column, pane),
                     label: format!("{}  Codex", id(column, pane)),
                     session: format!("s{column}-{pane}"),
@@ -4571,6 +4610,7 @@ fn empty_columns_keep_title_and_backdrop_slots_aligned() {
         .map(|index| Column {
             expanded: format!("p{index}"),
             panes: vec![Pane {
+                stopped_reason: None,
                 id: format!("p{index}"),
                 label: format!("Pane {index}"),
                 session: format!("s{index}"),
@@ -4767,6 +4807,7 @@ fn pane_headers_clear_adjacent_descenders_and_preserve_joined_focus_strokes() {
                     expanded: format!("p{selected}"),
                     panes: (0..4)
                         .map(|index| Pane {
+                            stopped_reason: None,
                             id: format!("p{index}"),
                             label: format!("p{index}  gjpqy {}", "long/path/".repeat(8)),
                             pinned_name: None,
@@ -5123,6 +5164,7 @@ fn first_pane_bands_keep_stack_clearance_in_selected_and_unselected_columns() {
                 tab.selected_popup = None;
                 tab.popups.clear();
                 let pane = eon_workspace_protocol::current::Pane {
+                    stopped_reason: None,
                     id: "other".into(),
                     label: "other".into(),
                     pinned_name: None,

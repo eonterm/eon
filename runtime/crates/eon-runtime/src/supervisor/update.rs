@@ -78,7 +78,8 @@ const ANOTHER_WINDOW: Error = Error::Unrestorable("the checkpoint is for another
 /// lifetime, the target build has an identity, the bytes decode against the
 /// scope, the window is full Eon and was captured at or before `boot`.
 fn decoded(target: &Target, bytes: &[u8], scope: &Scope, boot: Duration) -> Result<Decoded> {
-    if Path::new(&scope.header.namespace) != target.root
+    if !std::path::absolute(target.root)
+        .is_ok_and(|root| Path::new(&scope.header.namespace) == root)
         || scope.header.generation != target.generation
     {
         return Err(ANOTHER_WINDOW);
@@ -427,6 +428,10 @@ impl SupervisorState {
         let runtime = workspaces.runtime_directory().to_owned();
         let checks = [
             (self.stopping.is_some(), "the window is stopping"),
+            (
+                self.recovered_launch.is_some(),
+                "a recovered launch directory is pending",
+            ),
             (
                 self.registry_pending.is_some()
                     || self

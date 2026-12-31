@@ -140,6 +140,7 @@ pub(crate) fn marker(endpoint: &Path) -> PathBuf {
 pub(crate) enum MarkerKind {
     Ready,
     Pending,
+    Leave,
 }
 
 /// Names one startup request so a late cleanup cannot remove a later one.
@@ -195,6 +196,8 @@ pub(crate) fn marker_endpoint(path: &Path) -> Option<(PathBuf, MarkerKind)> {
     let bytes = path.as_os_str().as_bytes();
     let (stem, kind) = if let Some(stem) = bytes.strip_suffix(b".quick") {
         (stem, MarkerKind::Ready)
+    } else if let Some(stem) = bytes.strip_suffix(b".quick.leave") {
+        (stem, MarkerKind::Leave)
     } else {
         let name = bytes.strip_suffix(b".pending")?;
         let separator = name.iter().rposition(|&byte| byte == b'.')?;

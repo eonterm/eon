@@ -314,6 +314,7 @@ fn rapid_sessions_key_confirms_the_exact_picker_before_its_first_paint() {
                 workspace::Response::Snapshot(opened.clone())
             } else {
                 workspace::Response::Failure(workspace::Failure {
+                    checkpoint: None,
                     code: "popup-start".into(),
                     detail: "test refused the opening".into(),
                 })
@@ -450,6 +451,7 @@ fn window_failure_and_workspace_replies_follow_arrival_order() {
         let (mut app, _sent) = notice_application();
         let reply = |detail: &str| {
             WorkspaceResponse::Failure(workspace::Failure {
+                checkpoint: None,
                 code: code.into(),
                 detail: detail.into(),
             })
@@ -493,6 +495,7 @@ fn an_attention_answer_after_transport_loss_shows_on_a_live_pane() {
     let (mut app, _sent) = notice_application();
     app.handle_transport(TransportEvent::Lost("drop".into()));
     let answer = workspace::Failure {
+        checkpoint: None,
         code: "no-attention".into(),
         detail: "empty".into(),
     };
@@ -1124,6 +1127,8 @@ fn structural_shortcuts_do_not_repeat_and_popup_focus_is_explicit() {
         true
     ));
     let mut snapshot = Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -1149,6 +1154,7 @@ fn structural_shortcuts_do_not_repeat_and_popup_focus_is_explicit() {
         },
         entries: vec![],
         tabs: vec![Tab {
+            inert: false,
             id: "t1".into(),
             directory: b"/tmp".to_vec(),
             pending: true,
@@ -1266,6 +1272,8 @@ fn attention_inbox_keeps_the_queue_filter_and_entry_across_refreshes() {
         Some(AttentionInboxCommand::Toggle)
     );
     let mut snapshot = Snapshot {
+        checkpoint_failure: None,
+        recovery: None,
         focus: None,
         released_shortcuts: Default::default(),
         input_locked: false,
@@ -1299,6 +1307,7 @@ fn attention_inbox_keeps_the_queue_filter_and_entry_across_refreshes() {
         tabs: ["t3", "t2"]
             .into_iter()
             .map(|id| Tab {
+                inert: false,
                 id: id.into(),
                 directory: b"/work/site".to_vec(),
                 pending: false,
@@ -1307,6 +1316,7 @@ fn attention_inbox_keeps_the_queue_filter_and_entry_across_refreshes() {
                 columns: vec![eon_workspace_protocol::current::Column {
                     expanded: id.replace('t', "p"),
                     panes: vec![eon_workspace_protocol::current::Pane {
+                        stopped_reason: None,
                         id: id.replace('t', "p"),
                         label: id.replace('t', "p"),
                         pinned_name: None,
@@ -1826,6 +1836,7 @@ fn chrome_paste_reports_no_target() {
             assert_eq!(action, Outgoing::Action(WorkspaceAction::NextAttention));
             app.apply_workspace_events(vec![
                 WorkspaceEvent::Response(WorkspaceResponse::Failure(workspace::Failure {
+                    checkpoint: None,
                     code: "no-attention".into(),
                     detail: empty.into(),
                 })),
@@ -1875,6 +1886,7 @@ fn terminal_failures_surface_after_an_empty_attention_answer() {
     let (mut app, _sent) = notice_application();
     app.handle_workspace(WorkspaceEvent::Response(WorkspaceResponse::Failure(
         workspace::Failure {
+            checkpoint: None,
             code: "no-attention".into(),
             detail: "empty".into(),
         },
@@ -1967,6 +1979,7 @@ fn workspace_answers_after_chrome_paste_or_terminal_failure() {
             );
             app.handle_workspace(WorkspaceEvent::Response(WorkspaceResponse::Failure(
                 workspace::Failure {
+                    checkpoint: None,
                     code: "no-attention".into(),
                     detail: want.into(),
                 },
